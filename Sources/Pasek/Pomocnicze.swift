@@ -1,0 +1,139 @@
+import AppKit
+import SwiftUI
+import IOKit.ps
+import Carbon.HIToolbox
+import ServiceManagement
+import ApplicationServices
+import Network
+import QuartzCore
+import CoreAudio
+import Combine
+import UniformTypeIdentifiers
+import ScreenCaptureKit
+
+// MARK: - Pomocnicze
+
+func openSettings(_ pane: String) {
+    if let url = URL(string: "x-apple.systempreferences:\(pane)") { NSWorkspace.shared.open(url) }
+}
+
+func popUpAboveBar(_ menu: NSMenu, x: CGFloat) {
+    let f = barScreenFrame
+    let pt = NSPoint(x: x, y: f.minY + Config.barHeight + menu.size.height + 6)
+    menu.popUp(positioning: nil, at: pt, in: nil)
+}
+
+final class ActionItem: NSMenuItem {
+    private let handler: () -> Void
+
+    init(_ title: String, symbol: String? = nil, _ handler: @escaping () -> Void) {
+        self.handler = handler
+        super.init(title: title, action: #selector(fire), keyEquivalent: "")
+        self.target = self
+        if let symbol { self.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil) }
+    }
+
+    required init(coder: NSCoder) { fatalError("not supported") }
+
+    @objc private func fire() { handler() }
+}
+
+/// Suwak w menu zasobnika – NSMenuItem z własnym widokiem.
+final class VolumeSliderItem: NSMenuItem {
+    private let slider = NSSlider()
+    private let icon = NSImageView()
+
+    init(width: CGFloat = 230) {
+        super.init(title: "", action: nil, keyEquivalent: "")
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: width, height: 32))
+
+        icon.frame = NSRect(x: 14, y: 6, width: 20, height: 20)
+        icon.imageScaling = .scaleProportionallyUpOrDown
+        icon.image = NSImage(systemSymbolName: VolumeMonitor.shared.symbol,
+                             accessibilityDescription: "Głośność")
+        icon.contentTintColor = .labelColor
+
+        slider.frame = NSRect(x: 42, y: 5, width: width - 58, height: 22)
+        slider.minValue = 0
+        slider.maxValue = 1
+        slider.floatValue = VolumeMonitor.shared.level
+        slider.isContinuous = true
+        slider.target = self
+        slider.action = #selector(przesuniety)
+
+        v.addSubview(icon)
+        v.addSubview(slider)
+        self.view = v
+    }
+
+    required init(coder: NSCoder) { fatalError("not supported") }
+
+    @objc private func przesuniety() {
+        VolumeMonitor.shared.set(slider.floatValue)
+        icon.image = NSImage(systemSymbolName: VolumeMonitor.shared.symbol,
+                             accessibilityDescription: "Głośność")
+    }
+}
+
+/// Miesiąc w menu pod zegarem – zamiast odpalania aplikacji Kalendarz.
+final class CalendarItem: NSMenuItem {
+    init() {
+        super.init(title: "", action: nil, keyEquivalent: "")
+        let picker = NSDatePicker(frame: NSRect(x: 10, y: 8, width: 220, height: 148))
+        picker.datePickerStyle = .clockAndCalendar
+        picker.datePickerElements = [.yearMonthDay]
+        picker.datePickerMode = .single
+        picker.dateValue = Date()
+        picker.isBezeled = false
+        picker.isBordered = false
+        picker.drawsBackground = false
+        // Włączony, bo wyłączony rysuje się przygaszony; wartości nikt nie czyta,
+        // więc służy tylko do przeglądania miesięcy.
+        let v = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 164))
+        v.addSubview(picker)
+        self.view = v
+    }
+
+    required init(coder: NSCoder) { fatalError("not supported") }
+}
+
+enum Power {
+    private static let queue = DispatchQueue(label: "pl.mateusz.varta.power", qos: .userInitiated)
+
+    /// W tle: `waitUntilExit()` i zdarzenia Apple na głównym wątku zamrażają pasek
+    /// (uruchomienie System Events potrafi zająć sekundy).
+    static func run(_ launchPath: String, _ args: [String], then done: (() -> Void)? = nil) {
+        queue.async {
+            let p = Process()
+            p.executableURL = URL(fileURLWithPath: launchPath)
+            p.arguments = args
+            try? p.run()
+            p.waitUntilExit()
+            if let done { DispatchQueue.main.async(execute: done) }
+        }
+    }
+
+    static func appleScript(_ source: String) {
+        queue.async {
+            var err: NSDictionary?
+            _ = NSAppleScript(source: source)?.executeAndReturnError(&err)
+            if let err { NSLog("Varta AppleScript: \(err)") }
+        }
+    }
+
+    static func sleep() { run("/usr/bin/pmset", ["sleepnow"]) }
+    static func lock() {
+        appleScript("tell application \"System Events\" to keystroke \"q\" using {control down, command down}")
+    }
+    // Te trzy pokazują standardowe okno potwierdzenia macOS
+    static func restart() { appleScript("tell application \"loginwindow\" to «event aevtrrst»") }
+    static func shutdown() { appleScript("tell application \"loginwindow\" to «event aevtrsdn»") }
+    static func logout() { appleScript("tell application \"loginwindow\" to «event aevtrlgo»") }
+
+    static func restoreBarsAndQuit() {
+        // Bez `didSet` przełącznika: cofamy i od razu kończymy, żeby pasek nie mignął
+        // w trybie bez rezerwacji.
+        UserDefaults.standard.set(false, forKey: "dockJakoRezerwacja")
+        Integracja.wylacz { NSApp.terminate(nil) }
+    }
+}

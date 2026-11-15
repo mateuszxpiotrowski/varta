@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>pl.mateusz.varta</string>
+    <key>CFBundleName</key>
+    <string>Varta</string>
+    <key>CFBundleDisplayName</key>
+    <string>Varta</string>
+    <key>CFBundleExecutable</key>
+    <string>Varta</string>
+    <key>CFBundleIconFile</key>
+    <string>Varta</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleShortVersionString</key>
+    <string>1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>13.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.utilities</string>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>pl</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>pl</string>
+        <string>en</string>
+    </array>
+    <key>CFBundleAllowMixedLocalizations</key>
+    <true/>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>Varta używa tego do dwóch rzeczy: blokowania ekranu, restartu, wyłączania i wylogowania z menu Start, oraz pytania Findera o bieżący folder, żeby koło menu działało w oknach folderów.</string>
+</dict>
+</plist>

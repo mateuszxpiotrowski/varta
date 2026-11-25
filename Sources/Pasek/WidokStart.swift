@@ -172,7 +172,7 @@ struct StartMenuView: View {
             footer
         }
         .padding(22)
-        .frame(width: Config.startSize.width, height: Config.startSize.height)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)   // rozmiar daje panel (StartMenu.show)
         .background(VisualEffect(material: .popover, cornerRadius: Self.radius))
         .clipShape(RoundedRectangle(cornerRadius: Self.radius, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Self.radius, style: .continuous)

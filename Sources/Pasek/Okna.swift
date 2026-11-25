@@ -71,10 +71,9 @@ enum WindowList {
     /// szerokości ekranu pod menu. Mają warstwę 0 i PID aplikacji, więc po samym
     /// CGWindowList nie sposób ich odróżnić od okien dokumentów — fałszowały
     /// i podwójny wskaźnik pod ikoną, i listę podglądu („Okno 1" bez miniatury).
-    /// Prawdziwe okno zdradza to, że jest na ekranie albo ma tytuł; tytuł wymaga
-    /// zgody na Nagrywanie ekranu, więc bez niej zostają same okna widoczne.
-    /// Okna zminimalizowane dokłada z powrotem AX — ale tylko tam, gdzie wolno
-    /// zapłacić za IPC, czyli w `windows(pid:)`, nigdy w liczeniu na timerze.
+    /// Tu odpadają tylko warstwy inne niż 0 i paski za niskie na okno; o tym, co jest
+    /// prawdziwym oknem, rozstrzyga dopiero `windows(pid:)` regułą
+    /// `Reguly.oknoPrawdziwe` (tytuł, Dostępność, obecność na ekranie).
     static func raw(pid: pid_t? = nil) -> [Raw] {
         guard let list = CGWindowListCopyWindowInfo([.optionAll, .excludeDesktopElements],
                                                     kCGNullWindowID) as? [[String: Any]]
@@ -104,6 +103,7 @@ enum WindowList {
                                                      kCGNullWindowID) as? [[String: Any]]
         else { return (false, false) }
         var widoczne = false, pelne = false
+        let ekrany = ekranyCG
         for w in lista {
             guard (w[kCGWindowLayer as String] as? Int) == 0,
                   (w[kCGWindowOwnerPID as String] as? Int).map(pid_t.init) == pid,
@@ -111,7 +111,8 @@ enum WindowList {
                   let f = CGRect(dictionaryRepresentation: b as CFDictionary),
                   Reguly.dosycWysokie(f) else { continue }
             widoczne = true
-            if Reguly.kandydatNaPelnyEkran(okno: f, ekran: barScreenFrame) { pelne = true }
+            if let e = Reguly.ekranOkna(f, ekrany: ekrany),
+               Reguly.kandydatNaPelnyEkran(okno: f, ekran: e) { pelne = true }
         }
         return (widoczne, pelne)
     }
@@ -126,12 +127,18 @@ enum WindowList {
         for r in surowe {
             let dopasowane = ax.first { Reguly.taSamaRamka($0.frame, r.frame) }
             guard Reguly.oknoPrawdziwe(naEkranie: r.onscreen, tytul: r.name,
-                                       znaneAX: dopasowane != nil) else { continue }
+                                       znaneAX: dopasowane != nil,
+                                       axOdpowiedzialo: !ax.isEmpty) else { continue }
             let tytul = Reguly.tytulOkna(cg: r.name, ax: dopasowane?.title ?? "",
                                          numer: out.count + 1)
             out.append(WindowInfo(id: r.id,
                                   title: tytul,
-                                  minimized: dopasowane?.minimized ?? !r.onscreen,
+                                  // Okno poza ekranem to nie to samo co zminimalizowane:
+                                  // leży też na innym biurku albo na pełnym ekranie. Traktowane
+                                  // jak zminimalizowane traciło miniaturę, choć ma co pokazać.
+                                  // Bez Dostępności nie ma czego zapytać — zostaje stara
+                                  // reguła „poza ekranem = zminimalizowane".
+                                  minimized: dopasowane?.minimized ?? (ax.isEmpty ? !r.onscreen : false),
                                   frame: r.frame,
                                   element: dopasowane?.element))
         }
@@ -168,36 +175,74 @@ enum PelnyEkran {
     /// `nil` znaczy „nie wiadomo": jest okno wielkości ekranu, ale jego aplikacja nie
     /// odpowiedziała na AX (np. przeglądarka zajęta wideo). Wtedy wołający trzyma
     /// poprzedni stan — inaczej pasek wyskakiwałby na chwilę nad pełnym ekranem.
-    static func naBiezacejPrzestrzeni() -> Bool? {
-        let ekran = barScreenFrame
-        guard ekran.width > 0,
-              let lista = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
-                                                      kCGNullWindowID) as? [[String: Any]]
-        else { return false }
+    ///
+    /// Wynik dla każdego ekranu osobno (ramki we współrzędnych CGWindowList, w kolejności
+    /// pasków). Lista okien czytana raz; AX tylko dla kandydatów.
+    static func naEkranach(_ ekrany: [CGRect]) -> [Bool?] {
+        guard let lista = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                     kCGNullWindowID) as? [[String: Any]]
+        else { return ekrany.map { _ in false } }
 
-        var nieWiadomo = false
-        for w in lista {
+        let okna: [(pid: pid_t, ramka: CGRect)] = lista.compactMap { w in
             guard (w[kCGWindowLayer as String] as? Int) == 0,
                   let pid = (w[kCGWindowOwnerPID as String] as? Int).map(pid_t.init),
                   let b = w[kCGWindowBounds as String] as? [String: CGFloat],
-                  let f = CGRect(dictionaryRepresentation: b as CFDictionary),
-                  Reguly.kandydatNaPelnyEkran(okno: f, ekran: ekran)
-            else { continue }
-            switch oknoPelnoekranowe(pid: pid) {
-            case true?: return true
-            case nil: nieWiadomo = true
-            case false?: continue
+                  let f = CGRect(dictionaryRepresentation: b as CFDictionary)
+            else { return nil }
+            return (pid, f)
+        }
+        return ekrany.map { ekran in
+            guard ekran.width > 0 else { return false }
+            var nieWiadomo = false
+            for o in okna where Reguly.kandydatNaPelnyEkran(okno: o.ramka, ekran: ekran) {
+                switch oknoPelnoekranowe(pid: o.pid, ramka: o.ramka) {
+                case true?:
+                    let nazwa = NSRunningApplication(processIdentifier: o.pid)?.localizedName ?? "pid \(o.pid)"
+                    dziennikPaska.debug("pełny ekran: \(nazwa, privacy: .public) \(NSStringFromRect(o.ramka), privacy: .public)")
+                    return true
+                case nil: nieWiadomo = true
+                case false?: continue
+                }
             }
+            return nieWiadomo ? nil : false
+        }
+    }
+
+    /// Pytamy o okno o tej samej ramce co kandydat. Wcześniej wystarczało, że DOWOLNE
+    /// okno aplikacji jest pełnoekranowe — a przeglądarka z jednym oknem na pełnym
+    /// ekranie i drugim, dużym na pulpicie, chowała pasek na zwykłym pulpicie.
+    ///
+    /// Najpierw `AXFullScreen` (jedno zapytanie na okno), ramka tylko dla okien
+    /// pełnoekranowych. „Nie wiadomo" (`nil`) tylko wtedy, gdy aplikacja nie zdążyła
+    /// odpowiedzieć; atrybut nieobsługiwany to zwykłe „nie". Potwierdzona niezgodność
+    /// ramki (np. w trakcie animacji) to „nie" — kolejne sprawdzenie to poprawi.
+    private static func oknoPelnoekranowe(pid: pid_t, ramka: CGRect) -> Bool? {
+        guard AXMenuMirror.isTrusted else { return false }
+        let app = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(app, 0.3)
+        var lista: CFTypeRef?
+        let blad = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute as CFString, &lista)
+        guard blad == .success, let okna = lista as? [AXUIElement] else {
+            return bezOdpowiedzi(blad) ? nil : false
+        }
+        var nieWiadomo = false
+        for w in okna {
+            var v: CFTypeRef?
+            let e = AXUIElementCopyAttributeValue(w, "AXFullScreen" as CFString, &v)
+            guard e == .success else {
+                if bezOdpowiedzi(e) { nieWiadomo = true }
+                continue
+            }
+            guard (v as? NSNumber)?.boolValue == true else { continue }
+            guard let f = axFrame(w) else { nieWiadomo = true; continue }
+            if Reguly.taSamaRamka(f, ramka) { return true }
         }
         return nieWiadomo ? nil : false
     }
 
-    private static func oknoPelnoekranowe(pid: pid_t) -> Bool? {
-        guard AXMenuMirror.isTrusted else { return false }
-        let app = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(app, 0.3)
-        guard let okna = axValue(app, kAXWindowsAttribute) as? [AXUIElement] else { return nil }
-        return okna.contains { axBool($0, "AXFullScreen") == true }
+    /// Błędy, po których nie wiemy nic o oknie — aplikacja zajęta albo w trakcie zmiany.
+    private static func bezOdpowiedzi(_ e: AXError) -> Bool {
+        e == .cannotComplete || e == .failure
     }
 }
 
@@ -352,6 +397,47 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
                 // własne „ostatnie" okno i przykrywa nim wybrane.
                 DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
                     AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+                }
+            }
+        }
+    }
+
+    /// Przywołanie aplikacji, której nie widać na tej przestrzeni. Aktywacja nie wyciąga
+    /// okien z Docka: przeglądarka zminimalizowana z pełnego ekranu zostawała w Docku
+    /// i klik w ikonę nic nie pokazywał. Gdy WSZYSTKIE okna znane Dostępności są
+    /// zminimalizowane, przywracamy najpierw jedno z nich (wraca też na pełny ekran).
+    /// Stan czytamy świeżo, nie z `AppModel.okna` — ten bywa sprzed 3 sekund.
+    ///
+    /// Dostępność nie widzi okien z innych przestrzeni, więc sama jej lista nie wystarcza:
+    /// Safari z oknem na pełnym ekranie i drugim w Docku wyglądałoby na „same
+    /// zminimalizowane" i zamiast przejścia na pełny ekran wyciągalibyśmy okno z Docka.
+    /// Dlatego liczymy okna jak cały pasek (CGWindowList + AX) i osobno szukamy okna
+    /// wielkości ekranu poza bieżącą przestrzenią, które nie jest tym zminimalizowanym.
+    static func przywrocAplikacje(_ app: NSRunningApplication) {
+        guard isTrusted else { AppModel.shared.przywolaj(app); return }
+        let pid = app.processIdentifier
+        let ekrany = ekranyCG            // NSScreen tylko z głównego wątku
+        DispatchQueue.global(qos: .userInitiated).async {
+            let okna = WindowList.windows(pid: pid)
+            let zminimalizowane = Set(okna.filter(\.minimized).map(\.id))
+            let pelnoekranoweGdzieIndziej = WindowList.raw(pid: pid).contains { r in
+                guard !r.onscreen, !zminimalizowane.contains(r.id),
+                      let e = Reguly.ekranOkna(r.frame, ekrany: ekrany) else { return false }
+                return Reguly.kandydatNaPelnyEkran(okno: r.frame, ekran: e)
+            }
+            let tylkoWDocku = !okna.isEmpty && okna.allSatisfy(\.minimized) && !pelnoekranoweGdzieIndziej
+            let doPrzywrocenia = tylkoWDocku ? okna.first { $0.element != nil } : nil
+            if let w = doPrzywrocenia, let el = w.element {
+                AXUIElementSetAttributeValue(el, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                AXUIElementSetAttributeValue(el, kAXMainAttribute as CFString, kCFBooleanTrue)
+                dziennikPaska.notice("przywracam zminimalizowane okno: \(app.localizedName ?? "?", privacy: .public)")
+            }
+            DispatchQueue.main.async {
+                AppModel.shared.przywolaj(app)
+                if let el = doPrzywrocenia?.element {
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
+                        AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+                    }
                 }
             }
         }

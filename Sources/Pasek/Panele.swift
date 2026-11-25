@@ -78,7 +78,7 @@ final class StartMenu: NSObject, NSWindowDelegate {
 
     func setup() {
         let p = makePanel(KeyPanel.self,
-                          contentRect: NSRect(origin: .zero, size: Config.startSize),
+                          contentRect: NSRect(origin: .zero, size: Config.startSize(na: barScreenFrame)),
                           level: .popUpMenu,
                           behavior: [.canJoinAllSpaces, .transient, .ignoresCycle, .fullScreenAuxiliary],
                           root: StartMenuView())
@@ -110,8 +110,8 @@ final class StartMenu: NSObject, NSWindowDelegate {
     func show() {
         if panel.isVisible { return }
         WindowPeek.shared.hide()
-        let f = barScreenFrame
-        let s = Config.startSize
+        let f = ekranPodKursorem
+        let s = Config.startSize(na: f)
         let final = NSRect(x: f.midX - s.width / 2, y: f.minY + Config.barHeight + 10,
                            width: s.width, height: s.height)
         AppModel.shared.resetStart()

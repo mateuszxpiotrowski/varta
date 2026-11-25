@@ -422,8 +422,12 @@ final class AppModel: ObservableObject {
                 // Okna pełnoekranowego nie da się schować ani zminimalizować — próba
                 // wyrzucała z jego przestrzeni i zostawiała aplikację ukrytą.
                 if !tutaj.pelnoekranowe { app.hide() }
-            } else {
+            } else if tutaj.widoczne {
+                // Okno jest tu — przełączamy od razu, bez pytania aplikacji o okna
+                // (zajęta przeglądarka potrafi odpowiadać AX po kilkaset milisekund).
                 przywolaj(app)
+            } else {
+                AXMenuMirror.przywrocAplikacje(app)
             }
         } else if let url = item.url {
             open(url)
@@ -448,15 +452,6 @@ final class AppModel: ObservableObject {
         AXMenuMirror.shared.popUp(pid: app.processIdentifier, x: x)
     }
 
-    /// Nazwy i ikony bierzemy z `SettingsPane.all`, żeby nie było dwóch tabel tych samych paneli.
-    private static let trayPanes: [SettingsPane] = [
-        "com.apple.wifi-settings-extension",
-        "com.apple.BluetoothSettings",
-        "com.apple.Sound-Settings.extension",
-        "com.apple.Battery-Settings.extension",
-        "com.apple.Displays-Settings.extension",
-    ].compactMap(SettingsPane.find)
-
     func showClockMenu(atX x: CGFloat) {
         let m = NSMenu()
         m.addItem(CalendarItem())
@@ -468,30 +463,6 @@ final class AppModel: ObservableObject {
         })
         m.addItem(ActionItem("Data i godzina…", symbol: "clock") {
             openSettings("com.apple.Date-Time-Settings.extension")
-        })
-        popUpAboveBar(m, x: x)
-    }
-
-    func showTrayMenu(atX x: CGFloat) {
-        let m = NSMenu()
-        let vol = VolumeMonitor.shared
-        if vol.available {
-            m.addItem(VolumeSliderItem())
-            m.addItem(ActionItem(vol.muted ? "Włącz dźwięk" : "Wycisz",
-                                 symbol: vol.muted ? "speaker.wave.2" : "speaker.slash") {
-                vol.toggleMute()
-            })
-            m.addItem(.separator())
-        }
-        for p in Self.trayPanes {
-            m.addItem(ActionItem(p.title + "…", symbol: p.symbol) { openSettings(p.pane) })
-        }
-        m.addItem(.separator())
-        m.addItem(ActionItem("Ustawienia systemowe", symbol: "gearshape") {
-            AppModel.shared.open(URL(fileURLWithPath: Config.systemSettingsPath))
-        })
-        m.addItem(ActionItem("Ustawienia Varty…", symbol: "slider.horizontal.3") {
-            SettingsWindow.shared.show()
         })
         popUpAboveBar(m, x: x)
     }
@@ -643,7 +614,7 @@ final class AppModel: ObservableObject {
             let charging = desc["Is Charging"] as? Bool ?? false
             let onAC = (desc["Power Source State"] as? String) == "AC Power"
             let pct = max > 0 ? Int((Double(cur) / Double(max) * 100).rounded()) : cur
-            return BatteryInfo(percent: pct, charging: charging || (onAC && pct >= 100))
+            return BatteryInfo(percent: pct, charging: charging, podlaczona: onAC)
         }
         return nil
     }

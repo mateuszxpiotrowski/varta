@@ -33,6 +33,7 @@ final class Settings: ObservableObject {
     @Published var windowThumbs: Bool      { didSet { write() } }
     @Published var showTrash: Bool         { didSet { write() } }
     @Published var showDownloads: Bool     { didSet { write() } }
+    @Published var showPower: Bool         { didSet { write() } }
     @Published var allScreens: Bool        { didSet { write() } }
     @Published var hotKey: HotKeyChoice    { didSet { write(); onHotKeyChange?() } }
 
@@ -54,6 +55,7 @@ final class Settings: ObservableObject {
         windowThumbs = d.object(forKey: "windowThumbs") as? Bool ?? true
         showTrash = d.object(forKey: "showTrash") as? Bool ?? true
         showDownloads = d.object(forKey: "showDownloads") as? Bool ?? true
+        showPower = d.object(forKey: "showPower") as? Bool ?? true
         allScreens = d.bool(forKey: "allScreens")
         zastepujeDock = d.bool(forKey: "dockJakoRezerwacja")
         hotKey = HotKeyChoice(rawValue: d.string(forKey: "hotKey") ?? "") ?? .optionSpace
@@ -76,6 +78,7 @@ final class Settings: ObservableObject {
         d.set(windowThumbs, forKey: "windowThumbs")
         d.set(showTrash, forKey: "showTrash")
         d.set(showDownloads, forKey: "showDownloads")
+        d.set(showPower, forKey: "showPower")
         d.set(allScreens, forKey: "allScreens")
         d.set(hotKey.rawValue, forKey: "hotKey")
     }
@@ -106,6 +109,7 @@ final class Settings: ObservableObject {
         windowThumbs = true
         showTrash = true
         showDownloads = true
+        showPower = true
         allScreens = false
         hotKey = .optionSpace
     }
@@ -149,10 +153,14 @@ enum Config {
 
     /// Wysokość dobierana do ekranu: na małym menu nie wyjdzie poza krawędź,
     /// na dużym widać od razu początek listy A–Z pod przypiętymi i skrótami.
-    static var startSize: NSSize {
-        let dostepne = barScreenFrame.height - barHeight - 90
-        return NSSize(width: CGFloat(Settings.shared.startWidth),
-                      height: min(860, max(520, dostepne)))
+    /// Rozmiar menu Start na danym ekranie. Przy kilku monitorach menu otwiera się
+    /// na tym z kursorem, a mniejszy ekran nie może dostać wysokości liczonej z głównego —
+    /// górna część menu wystawałaby poza ekran.
+    static func startSize(na ekran: NSRect) -> NSSize {
+        let dostepne = ekran.height - barHeight - 90
+        let wysokosc = min(860, max(520, dostepne), ekran.height - barHeight - 20)
+        return NSSize(width: min(CGFloat(Settings.shared.startWidth), ekran.width - 40),
+                      height: max(200, wysokosc))
     }
 
     // Ścieżki/identyfikatory systemowe powtarzane w kilku miejscach
@@ -168,6 +176,22 @@ var barScreenFrame: NSRect {
     let ekrany = NSScreen.screens
     let glowny = ekrany.first { $0.frame.origin == .zero } ?? ekrany.first
     return glowny?.frame ?? .zero
+}
+
+/// Wszystkie ekrany we współrzędnych CGWindowList — do porównań z ramkami okien.
+/// Tylko z głównego wątku (NSScreen).
+var ekranyCG: [CGRect] {
+    let h = barScreenFrame.height
+    return NSScreen.screens.map { Reguly.ramkaCG($0.frame, wysokoscGlownego: h) }
+}
+
+/// Ekran, na którym jest teraz kursor — a więc i pasek, w który kliknięto. Menu,
+/// podgląd okien i menu Start mają się otwierać tam, a nie zawsze na ekranie głównym.
+/// Gdy pasek jest tylko na głównym ekranie, zostaje główny.
+var ekranPodKursorem: NSRect {
+    guard Settings.shared.allScreens else { return barScreenFrame }
+    let m = NSEvent.mouseLocation
+    return NSScreen.screens.first { NSMouseInRect(m, $0.frame, false) }?.frame ?? barScreenFrame
 }
 
 extension URL {

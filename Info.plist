@@ -37,6 +37,8 @@
     <true/>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
+    <key>NSDownloadsFolderUsageDescription</key>
+    <string>Przycisk Pobrane na pasku pokazuje trzy ostatnio pobrane pliki.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>Varta używa tego do dwóch rzeczy: blokowania ekranu, restartu, wyłączania i wylogowania z menu Start, oraz pytania Findera o bieżący folder, żeby koło menu działało w oknach folderów.</string>
 </dict>

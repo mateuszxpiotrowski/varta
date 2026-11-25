@@ -17,10 +17,24 @@ func openSettings(_ pane: String) {
     if let url = URL(string: "x-apple.systempreferences:\(pane)") { NSWorkspace.shared.open(url) }
 }
 
-func popUpAboveBar(_ menu: NSMenu, x: CGFloat) {
-    let f = barScreenFrame
-    let pt = NSPoint(x: x, y: f.minY + Config.barHeight + menu.size.height + 6)
+/// Menu wyrasta nad paskiem tego ekranu, na którym kliknięto — przy kilku monitorach
+/// każdy ma własny pasek. `x` to współrzędna globalna lewej krawędzi menu.
+func popUpAboveBar(_ menu: NSMenu, x: CGFloat, ekran: NSRect? = nil) {
+    let f = ekran ?? ekranPodKursorem
+    let pt = NSPoint(x: x, y: f.minY + Config.barHeight + wysokoscWidoczna(menu) + 6)
     menu.popUp(positioning: nil, at: pt, in: nil)
+}
+
+/// `NSMenu.size` liczy też pozycje alternatywne (te pod klawiszem Option), choć menu
+/// ich nie rysuje — w Pobranych to trzy wiersze, przez co menu wisiało wysoko nad
+/// paskiem. Na czas pomiaru wyjmujemy je i od razu wkładamy z powrotem.
+func wysokoscWidoczna(_ menu: NSMenu) -> CGFloat {
+    let alternatywne = menu.items.enumerated().filter { $0.element.isAlternate }
+    guard !alternatywne.isEmpty else { return menu.size.height }
+    for (i, _) in alternatywne.reversed() { menu.removeItem(at: i) }
+    let h = menu.size.height
+    for (i, item) in alternatywne { menu.insertItem(item, at: i) }
+    return h
 }
 
 final class ActionItem: NSMenuItem {

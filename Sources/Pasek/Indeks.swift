@@ -245,9 +245,12 @@ struct TaskItem: Identifiable {
 
 struct BatteryInfo: Equatable {
     let percent: Int
+    /// Bateria faktycznie się ładuje.
     let charging: Bool
+    /// Zasilacz podłączony (także przy pełnej baterii, która się już nie ładuje).
+    let podlaczona: Bool
     var symbol: String {
-        if charging { return "battery.100.bolt" }
+        if charging || (podlaczona && percent >= 100) { return "battery.100.bolt" }
         switch percent {
         case 88...: return "battery.100"
         case 63..<88: return "battery.75"

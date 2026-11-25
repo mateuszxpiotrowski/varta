@@ -77,13 +77,14 @@ enum Migracja {
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
-    private var bar: NSPanel!
-    /// Paski na pozostałych monitorach (opcja w ustawieniach). Główny zostaje osobno,
-    /// bo tylko pod nim leży Dock i tylko jego dotyczy chowanie w pełnym ekranie.
-    private var dodatkowe: [NSPanel] = []
+    /// Pasek głównego ekranu — pod nim leży Dock, który zastępuje.
+    private var glowny: PasekEkranu!
+    /// Paski na pozostałych monitorach (opcja w ustawieniach). Każdy monitor ma własne
+    /// przestrzenie, więc i własny stan „pełny ekran": aplikacja na pełnym ekranie na
+    /// drugim monitorze chowa tylko jego pasek.
+    private var dodatkowe: [PasekEkranu] = []
+    private var wszystkie: [PasekEkranu] { [glowny] + dodatkowe }
     private var ekranyWatch: AnyCancellable?
-    private var chowaSie = false
-    private var pelnyEkran = false
     private var hotKey: HotKey?
     private var settingsWatch: AnyCancellable?
     private var dockWatch: AnyCancellable?
@@ -100,16 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = Kursory.wheel
         PowitanieWindow.shared.pokazJesliPierwszyRaz()
 
-        let p = makePanel(NSPanel.self, contentRect: .zero,
-                          level: .statusBar,
-                          behavior: [.canJoinAllSpaces, .stationary, .ignoresCycle],
-                          root: TaskbarView())
-        p.hasShadow = false
-        p.isMovable = false
-        p.becomesKeyOnlyIfNeeded = true
-        bar = p
+        glowny = PasekEkranu(ekran: barScreenFrame, nazwa: "główny")
         positionBar()
-        p.orderFrontRegardless()
 
         StartMenu.shared.setup()
         Settings.shared.onHotKeyChange = { [weak self] in self?.installHotKey() }
@@ -199,37 +192,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        Self.fsQueue.async {
-            let odczyt = PelnyEkran.naBiezacejPrzestrzeni()
+        // Ekrany przeliczamy tutaj: NSScreen tylko z głównego wątku.
+        let paski = wszystkie
+        let h = barScreenFrame.height
+        let ekrany = paski.map { Reguly.ramkaCG($0.ekran, wysokoscGlownego: h) }
+        Self.fsQueue.async { [weak self] in
+            let odczyty = PelnyEkran.naEkranach(ekrany)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                guard let teraz = odczyt else {
-                    dziennikPaska.notice("[\(zrodlo, privacy: .public)] aplikacja nie odpowiada na AX — trzymam stan pelnyEkran=\(self.pelnyEkran)")
-                    return
+                for (pasek, odczyt) in zip(paski, odczyty) {
+                    // Pasek mógł zostać w międzyczasie zastąpiony (zmiana monitorów) —
+                    // odłączonego nie wolno z powrotem wyciągać na ekran.
+                    guard self.wszystkie.contains(where: { $0 === pasek }) else { continue }
+                    pasek.zastosuj(odczyt, wymus: wymus, zrodlo: zrodlo)
                 }
-                let zmiana = teraz != self.pelnyEkran
-                guard wymus || zmiana else { return }
-                self.pelnyEkran = teraz
-                if teraz {
-                    // Przy wymuszeniu bez zmiany nie chowamy wysuniętego paska spod kursora.
-                    guard zmiana else { return }
-                    dziennikPaska.notice("[\(zrodlo, privacy: .public)] wejście w pełny ekran — chowam pasek")
-                    WindowPeek.shared.hide()      // podgląd nie ma już do czego przylegać
-                    self.bar.orderOut(nil)
-                    self.pilnujKrawedzi(true)
-                } else {
-                    let naMiejscu = self.bar.isVisible && self.bar.frame == self.ramkaPaska(barScreenFrame)
-                    if zmiana {
-                        dziennikPaska.notice("[\(zrodlo, privacy: .public)] wyjście z pełnego ekranu — pokazuję pasek")
-                        self.pilnujKrawedzi(false)
-                    } else if naMiejscu {
-                        return
-                    } else {
-                        dziennikPaska.error("[\(zrodlo, privacy: .public)] pasek był niewidoczny poza pełnym ekranem (widoczny=\(self.bar.isVisible), ramka=\(NSStringFromRect(self.bar.frame), privacy: .public)) — przywracam")
-                    }
-                    self.chowaSie = false
-                    self.positionBar()
-                }
+                self.pilnujKrawedzi(self.wszystkie.contains { $0.pelnyEkran })
             }
         }
     }
@@ -241,44 +218,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// widać, to zasłonić go własnym paskiem w tej samej chwili. Pasek reaguje od razu,
     /// Dock dopiero po dociśnięciu, więc zawsze jesteśmy pierwsi.
     ///
-    /// Odpytywanie zamiast monitora zdarzeń: działa tylko w pełnym ekranie, kosztuje
-    /// jeden odczyt pozycji kursora na 80 ms i nie wymaga żadnej zgody. Timer chodzi
-    /// w domyślnym trybie pętli, więc stoi, gdy otwarte jest menu paska — i dobrze,
-    /// bo pasek nie może wtedy zniknąć spod menu.
+    /// Odpytywanie zamiast monitora zdarzeń: działa tylko, gdy któryś ekran jest w pełnym
+    /// ekranie, kosztuje jeden odczyt pozycji kursora na 80 ms i nie wymaga żadnej zgody.
+    /// Timer chodzi w domyślnym trybie pętli, więc stoi, gdy otwarte jest menu paska —
+    /// i dobrze, bo pasek nie może wtedy zniknąć spod menu.
     private var krawedzTimer: Timer?
-    private var kursorPozaOd: Date?
-    private static let zwlokaChowania: TimeInterval = 1.5
 
     private func pilnujKrawedzi(_ wlacz: Bool) {
+        guard wlacz != (krawedzTimer != nil) else { return }
         krawedzTimer?.invalidate()
         krawedzTimer = nil
-        kursorPozaOd = nil
         guard wlacz else { return }
         krawedzTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in
-            guard let self, self.pelnyEkran else { return }
-            let ekran = barScreenFrame
+            guard let self else { return }
             let mysz = NSEvent.mouseLocation
-            guard mysz.x >= ekran.minX, mysz.x <= ekran.maxX else { return }
-            let odDolu = mysz.y - ekran.minY
-            if !self.bar.isVisible || self.chowaSie {
-                if Reguly.kursorPrzyKrawedzi(odDolu: odDolu) { self.wysunPasek() }
-            } else if Reguly.kursorPozaPaskiem(odDolu: odDolu, wysokoscPaska: Config.barHeight),
-                      !StartMenu.shared.widoczny, !WindowPeek.shared.widoczny {
-                // Nie od razu: prawdziwy Dock pod spodem zwija się z własnym opóźnieniem,
-                // więc pasek schowany natychmiast odsłaniałby go na chwilę. Czekamy, aż
-                // kursor będzie poza paskiem nieprzerwanie dłużej, niż Dock potrzebuje.
-                let teraz = Date()
-                if let od = self.kursorPozaOd {
-                    if teraz.timeIntervalSince(od) >= Self.zwlokaChowania {
-                        self.schowajPasek()
-                        self.kursorPozaOd = nil
-                    }
-                } else {
-                    self.kursorPozaOd = teraz
-                }
-            } else {
-                self.kursorPozaOd = nil       // kursor wrócił na pasek — licznik od nowa
-            }
+            let menuOtwarte = StartMenu.shared.widoczny || WindowPeek.shared.widoczny
+            self.wszystkie.forEach { $0.krokKrawedzi(mysz: mysz, menuOtwarte: menuOtwarte) }
         }
     }
 
@@ -288,77 +243,167 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKey = HotKey(keyCode: b.code, modifiers: b.modifiers) { StartMenu.shared.toggle() }
     }
 
-    private func ramkaPaska(_ ekran: NSRect) -> NSRect {
-        NSRect(x: ekran.minX, y: ekran.minY, width: ekran.width, height: Config.barHeight)
-    }
-
-    /// Ustawia pasek na miejscu i — poza pełnym ekranem — pilnuje, żeby był na wierzchu.
+    /// Ustawia paski na miejscu i — poza pełnym ekranem — pilnuje, żeby były na wierzchu.
     /// Bez ekranów (monitory uśpione, ekran blokady) nic nie robimy: ramka zerowej
     /// szerokości zostałaby w panelu i po przebudzeniu pasek byłby niewidoczny.
     @objc func positionBar() {
         let ekran = barScreenFrame
         guard ekran.width > 0, ekran.height > 0 else { return }
-        bar.setFrame(ramkaPaska(ekran), display: true)
-        if !pelnyEkran && !chowaSie { bar.orderFrontRegardless() }
+        glowny.ekran = ekran
+        glowny.ustaw()
         ustawDodatkowe()
     }
 
-    /// Paski na pozostałych ekranach budujemy od nowa przy każdej zmianie układu
-    /// monitorów albo ustawienia — to rzadkie zdarzenia, a śledzenie, który panel
-    /// należał do którego ekranu, byłoby bardziej zawodne niż ich odtworzenie.
+    /// Paski na pozostałych ekranach budujemy od nowa, gdy zmieni się liczba monitorów
+    /// albo ustawienie — to rzadkie zdarzenia, a śledzenie, który panel należał do
+    /// którego ekranu, byłoby bardziej zawodne niż ich odtworzenie. Nowe paski startują
+    /// jako „nie pełny ekran"; od razu sprawdzamy, czy to prawda.
     private func ustawDodatkowe() {
-        let glowny = barScreenFrame
+        let glownyEkran = barScreenFrame
         let inne = Settings.shared.allScreens
-            ? NSScreen.screens.map(\.frame).filter { $0 != glowny } : []
+            ? NSScreen.screens.map(\.frame).filter { $0 != glownyEkran } : []
         if inne.count != dodatkowe.count {
-            dodatkowe.forEach { $0.orderOut(nil) }
-            dodatkowe = inne.map { _ in
-                let p = makePanel(NSPanel.self, contentRect: .zero, level: .statusBar,
-                                  behavior: [.canJoinAllSpaces, .stationary, .ignoresCycle],
-                                  root: TaskbarView())
-                p.hasShadow = false
-                p.isMovable = false
-                p.becomesKeyOnlyIfNeeded = true
-                return p
+            dodatkowe.forEach { $0.panel.orderOut(nil) }
+            dodatkowe = inne.enumerated().map { i, e in PasekEkranu(ekran: e, nazwa: "ekran \(i + 2)") }
+            if !dodatkowe.isEmpty {
+                DispatchQueue.main.async { [weak self] in self?.sprawdzPelnyEkran(zrodlo: "nowe paski") }
             }
         }
-        for (p, ekran) in zip(dodatkowe, inne) {
-            p.setFrame(ramkaPaska(ekran), display: true)
-            p.orderFrontRegardless()
+        for (pasek, ekran) in zip(dodatkowe, inne) {
+            pasek.ekran = ekran
+            pasek.ustaw()
+        }
+    }
+}
+
+/// Jeden pasek na jednym ekranie: panel, ekran, na którym stoi, i stan pełnego ekranu
+/// na tym ekranie (schowany, wysuwany od dolnej krawędzi). Główny i dodatkowe działają
+/// tak samo — wcześniej chował się tylko główny, a pasek na drugim monitorze zasłaniał
+/// dół aplikacji otwartej tam na pełnym ekranie.
+final class PasekEkranu {
+    let panel: NSPanel
+    /// Ramka ekranu we współrzędnych AppKitu.
+    var ekran: NSRect
+    /// Do dziennika: „główny", „ekran 2"…
+    let nazwa: String
+    private(set) var pelnyEkran = false
+    private var chowaSie = false
+    private var kursorPozaOd: Date?
+    private static let zwlokaChowania: TimeInterval = 1.5
+
+    init(ekran: NSRect, nazwa: String) {
+        self.ekran = ekran
+        self.nazwa = nazwa
+        let p = makePanel(NSPanel.self, contentRect: .zero, level: .statusBar,
+                          behavior: [.canJoinAllSpaces, .stationary, .ignoresCycle],
+                          root: TaskbarView())
+        p.hasShadow = false
+        p.isMovable = false
+        p.becomesKeyOnlyIfNeeded = true
+        panel = p
+    }
+
+    private var ramka: NSRect {
+        NSRect(x: ekran.minX, y: ekran.minY, width: ekran.width, height: Config.barHeight)
+    }
+
+    func ustaw() {
+        guard ekran.width > 0, ekran.height > 0 else { return }
+        panel.setFrame(ramka, display: true)
+        if !pelnyEkran && !chowaSie { panel.orderFrontRegardless() }
+    }
+
+    /// Wynik sprawdzenia pełnego ekranu dla tego ekranu. `nil` — aplikacja nie
+    /// odpowiedziała, trzymamy dotychczasowy stan. `wymus` — strażnik i powrót
+    /// z blokady: stan stosujemy od nowa, nawet gdy się nie zmienił.
+    func zastosuj(_ odczyt: Bool?, wymus: Bool, zrodlo: String) {
+        guard let teraz = odczyt else {
+            dziennikPaska.notice("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): aplikacja nie odpowiada na AX — trzymam stan pelnyEkran=\(self.pelnyEkran)")
+            return
+        }
+        let zmiana = teraz != pelnyEkran
+        guard wymus || zmiana else { return }
+        pelnyEkran = teraz
+        if teraz {
+            // Przy wymuszeniu bez zmiany nie chowamy wysuniętego paska spod kursora.
+            guard zmiana else { return }
+            dziennikPaska.notice("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): wejście w pełny ekran — chowam pasek")
+            WindowPeek.shared.hide()      // podgląd nie ma już do czego przylegać
+            panel.orderOut(nil)
+            kursorPozaOd = nil
+        } else {
+            let naMiejscu = panel.isVisible && panel.frame == ramka
+            if zmiana {
+                dziennikPaska.notice("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): wyjście z pełnego ekranu — pokazuję pasek")
+            } else if naMiejscu {
+                return
+            } else {
+                dziennikPaska.error("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): pasek był niewidoczny poza pełnym ekranem (widoczny=\(self.panel.isVisible), ramka=\(NSStringFromRect(self.panel.frame), privacy: .public)) — przywracam")
+            }
+            chowaSie = false
+            kursorPozaOd = nil
+            ustaw()
+        }
+    }
+
+    /// Jeden krok pilnowania dolnej krawędzi (co 80 ms), tylko w pełnym ekranie.
+    func krokKrawedzi(mysz: NSPoint, menuOtwarte: Bool) {
+        guard pelnyEkran else { return }
+        let naEkranie = mysz.x >= ekran.minX && mysz.x <= ekran.maxX
+            && mysz.y >= ekran.minY && mysz.y <= ekran.maxY
+        let odDolu = mysz.y - ekran.minY
+        if !panel.isVisible || chowaSie {
+            if naEkranie && Reguly.kursorPrzyKrawedzi(odDolu: odDolu) { wysun() }
+        } else if !naEkranie || Reguly.kursorPozaPaskiem(odDolu: odDolu, wysokoscPaska: Config.barHeight),
+                  !menuOtwarte {
+            // Nie od razu: prawdziwy Dock pod spodem zwija się z własnym opóźnieniem,
+            // więc pasek schowany natychmiast odsłaniałby go na chwilę. Czekamy, aż
+            // kursor będzie poza paskiem nieprzerwanie dłużej, niż Dock potrzebuje.
+            let teraz = Date()
+            if let od = kursorPozaOd {
+                if teraz.timeIntervalSince(od) >= Self.zwlokaChowania {
+                    schowaj()
+                    kursorPozaOd = nil
+                }
+            } else {
+                kursorPozaOd = teraz
+            }
+        } else {
+            kursorPozaOd = nil       // kursor wrócił na pasek — licznik od nowa
         }
     }
 
     /// W pełnym ekranie pasek wjeżdża od dołu i zjeżdża z powrotem, zamiast pojawiać się
     /// i znikać skokowo — tak jak Dock, który zastępuje.
-    private func wysunPasek() {
-        let cel = ramkaPaska(barScreenFrame)
+    private func wysun() {
+        let cel = ramka
         chowaSie = false
-        dziennikPaska.notice("krawędź: wysuwam pasek")
-        bar.setFrame(cel.offsetBy(dx: 0, dy: -cel.height), display: false)
-        bar.orderFrontRegardless()
+        dziennikPaska.notice("krawędź (\(self.nazwa, privacy: .public)): wysuwam pasek")
+        panel.setFrame(cel.offsetBy(dx: 0, dy: -cel.height), display: false)
+        panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            bar.animator().setFrame(cel, display: true)
+            panel.animator().setFrame(cel, display: true)
         }
     }
 
-    private func schowajPasek() {
+    private func schowaj() {
         guard !chowaSie else { return }
         chowaSie = true
-        let cel = ramkaPaska(barScreenFrame)
+        let cel = ramka
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            bar.animator().setFrame(cel.offsetBy(dx: 0, dy: -cel.height), display: true)
+            panel.animator().setFrame(cel.offsetBy(dx: 0, dy: -cel.height), display: true)
         }, completionHandler: { [weak self] in
             guard let self, self.chowaSie else { return }   // w międzyczasie znów wysunięty
             self.chowaSie = false
-            // Tylko jeśli nadal jesteśmy w pełnym ekranie — po wyjściu pasek ma zostać.
+            // Tylko jeśli nadal jest pełny ekran — po wyjściu pasek ma zostać.
             if self.pelnyEkran {
-                dziennikPaska.notice("krawędź: kursor odjechał — pasek schowany (pełny ekran)")
-                self.bar.orderOut(nil)
-            } else { self.positionBar() }
+                dziennikPaska.notice("krawędź (\(self.nazwa, privacy: .public)): kursor odjechał — pasek schowany")
+                self.panel.orderOut(nil)
+            } else { self.ustaw() }
         })
     }
 }

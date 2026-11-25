@@ -18,7 +18,12 @@ SRC     := $(wildcard Sources/Pasek/*.swift Sources/Kursory/*.swift)
 TESTSRC := Sources/Pasek/Reguly.swift $(addprefix Sources/Kursory/,CursorAPI.swift CursorDecoder.swift \
            CursorStore.swift BuiltInCursors.swift RadialMenu.swift FinderWheel.swift CapeFile.swift \
            WheelAction.swift Kursory.swift)
-SWIFTC  := xcrun swiftc -O -target arm64-apple-macos13.0
+# Command Line Tools 27 mają SDK, w którym `@State` w SwiftUI jest makrem — a wtyczki
+# SwiftUIMacros, która je rozwija, nie ma w CLT (jest tylko w Xcode). Dopóki leży obok
+# SDK 26, budujemy na nim; aplikacja i tak celuje w macOS 13+. Z pełnym Xcode wystarczy
+# `make SDK=` (pusty), żeby wrócić do domyślnego.
+SDK     ?= $(wildcard /Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk)
+SWIFTC  := xcrun swiftc $(if $(SDK),-sdk $(SDK)) -O -target arm64-apple-macos13.0
 
 .PHONY: all build install test ikona certyfikat usun-certyfikat clean
 
@@ -26,10 +31,10 @@ all: install
 
 build: build/$(APP)
 
-build/$(APP): $(SRC) Info.plist Resources/Varta.icns
+build/$(APP): $(SRC) Info.plist Resources/Varta.icns Makefile
 	@rm -rf build/$(APP)
 	@mkdir -p build/$(APP)/Contents/MacOS build/$(APP)/Contents/Resources
-	$(SWIFTC) -parse-as-library $(SRC) -o build/$(APP)/Contents/MacOS/Varta 2>build/kompilacja.log || (grep -A6 "error:" build/kompilacja.log; exit 1)
+	$(SWIFTC) -parse-as-library $(SRC) -o build/$(APP)/Contents/MacOS/Varta 2>build/kompilacja.log || (grep -A6 "error:" build/kompilacja.log; rm -rf build/$(APP); exit 1)
 	@cp Info.plist build/$(APP)/Contents/Info.plist
 	@cp Resources/Varta.icns build/$(APP)/Contents/Resources/Varta.icns
 	@if security find-identity -v -p codesigning 2>/dev/null | grep -qF "$(CERT)"; then \

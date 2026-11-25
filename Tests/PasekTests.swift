@@ -14,6 +14,16 @@ func pasekTests() {
                    Reguly.oknoPrawdziwe(naEkranie: false, tytul: "bez nazwy", znaneAX: false))
         Check.that("zminimalizowane bez tytułu ratuje Dostępność",
                    Reguly.oknoPrawdziwe(naEkranie: false, tytul: "", znaneAX: true))
+        Check.that("dymek podpowiedzi hasła Safari odpada, gdy Dostępność go nie zna",
+                   !Reguly.oknoPrawdziwe(naEkranie: true, tytul: "", znaneAX: false, axOdpowiedzialo: true))
+        Check.that("okno z tytułem zostaje, choć Dostępność go nie dopasowała (np. w trakcie zmiany rozmiaru)",
+                   Reguly.oknoPrawdziwe(naEkranie: true, tytul: "Dokument", znaneAX: false, axOdpowiedzialo: true))
+        Check.that("okno znane Dostępności zostaje",
+                   Reguly.oknoPrawdziwe(naEkranie: true, tytul: "", znaneAX: true, axOdpowiedzialo: true))
+        Check.that("okno z innego biurka z tytułem zostaje mimo braku w Dostępności",
+                   Reguly.oknoPrawdziwe(naEkranie: false, tytul: "n8n", znaneAX: false, axOdpowiedzialo: true))
+        Check.that("bez odpowiedzi Dostępności okno na ekranie zostaje",
+                   Reguly.oknoPrawdziwe(naEkranie: true, tytul: "", znaneAX: false, axOdpowiedzialo: false))
         Check.that("pasek 1680×30 pod menu jest za niski",
                    !Reguly.dosycWysokie(CGRect(x: 0, y: 0, width: 1680, height: 30)))
         Check.that("zwykłe okno jest dość wysokie",
@@ -41,6 +51,16 @@ func pasekTests() {
                    !Reguly.kandydatNaPelnyEkran(okno: CGRect(x: 0, y: 0, width: 1680, height: 1000), ekran: ekran))
         Check.that("wąskie okno do dołu ekranu nie jest",
                    !Reguly.kandydatNaPelnyEkran(okno: CGRect(x: 0, y: 30, width: 900, height: 1020), ekran: ekran))
+        let drugi = CGRect(x: 1680, y: 0, width: 1680, height: 1050)
+        Check.that("okno pełnoekranowe na drugim monitorze tej samej wielkości nie chowa paska głównego",
+                   !Reguly.kandydatNaPelnyEkran(okno: drugi, ekran: ekran))
+        Check.that("okno pełnoekranowe na drugim monitorze jest kandydatem dla tego monitora",
+                   Reguly.kandydatNaPelnyEkran(okno: drugi, ekran: drugi))
+        Check.that("okno trafia na ekran, na którym ma środek",
+                   Reguly.ekranOkna(CGRect(x: 1700, y: 100, width: 800, height: 600), ekrany: [ekran, drugi]) == drugi)
+        Check.that("monitor nad głównym ma ujemne y we współrzędnych CG",
+                   Reguly.ramkaCG(CGRect(x: 0, y: 1050, width: 1440, height: 900), wysokoscGlownego: 1050)
+                       == CGRect(x: 0, y: -900, width: 1440, height: 900))
         Check.that("kursor na samej krawędzi wysuwa pasek", Reguly.kursorPrzyKrawedzi(odDolu: 0.5))
         Check.that("kursor 5 pt nad krawędzią nie wysuwa", !Reguly.kursorPrzyKrawedzi(odDolu: 5))
         Check.that("kursor na pasku nie zaczyna chowania",

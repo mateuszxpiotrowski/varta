@@ -16,8 +16,16 @@ enum Reguly {
     /// po samym CGWindowList nie sposób ich odróżnić od okien dokumentów. Prawdziwe okno
     /// zdradza to, że jest na ekranie, ma tytuł (wymaga Nagrywania ekranu) albo zna je
     /// Dostępność — ta ostatnia ratuje okna zminimalizowane bez tytułu.
-    static func oknoPrawdziwe(naEkranie: Bool, tytul: String, znaneAX: Bool) -> Bool {
-        naEkranie || !tytul.isEmpty || znaneAX
+    ///
+    /// Wyjątek: okno na ekranie BEZ tytułu, którego nie zna Dostępność, choć odpowiedziała.
+    /// Tak wygląda dymek z podpowiedzią hasła w Safari (275×89, warstwa 0), który pojawiał
+    /// się w podglądzie jako pusty „Okno 1". Okno z tytułem zostaje zawsze — Dostępność
+    /// zna tylko zwykłe okna, a w trakcie przesuwania czy zmiany rozmiaru jej ramka
+    /// potrafi nie pasować do ramki z CGWindowList, więc sam brak dopasowania to za mało.
+    static func oknoPrawdziwe(naEkranie: Bool, tytul: String, znaneAX: Bool,
+                              axOdpowiedzialo: Bool = false) -> Bool {
+        if znaneAX || !tytul.isEmpty { return true }
+        return naEkranie && !axOdpowiedzialo
     }
 
     /// Niższe wpisy to paski i znaczniki, nie okna, z którymi użytkownik pracuje.
@@ -35,11 +43,36 @@ enum Reguly {
             && abs(a.width - b.width) < 3 && abs(a.height - b.height) < 3
     }
 
-    /// Kandydat na okno pełnoekranowe: pełna szerokość i sięga dolnej krawędzi ekranu.
-    /// Okno zmaksymalizowane kończy się nad paskiem (miejsce rezerwuje Dock), więc
-    /// kandydatem nie jest; ostatecznie i tak rozstrzyga `AXFullScreen`.
+    /// Kandydat na okno pełnoekranowe na danym ekranie: zaczyna się przy jego lewej
+    /// krawędzi, ma jego szerokość i sięga jego dolnej krawędzi. Okno zmaksymalizowane
+    /// kończy się nad paskiem (miejsce rezerwuje Dock), więc kandydatem nie jest;
+    /// ostatecznie i tak rozstrzyga `AXFullScreen`. Górnej krawędzi nie sprawdzamy:
+    /// przy stale widocznym pasku menu okno pełnoekranowe zaczyna się pod nim.
+    ///
+    /// Oba prostokąty we współrzędnych CGWindowList (początek w lewym górnym rogu
+    /// ekranu głównego). Bez porównania początku okno pełnoekranowe na drugim
+    /// monitorze tej samej wielkości chowało pasek na głównym.
     static func kandydatNaPelnyEkran(okno: CGRect, ekran: CGRect) -> Bool {
-        okno.width >= ekran.width - 1 && okno.maxY >= ekran.height - 1
+        abs(okno.minX - ekran.minX) <= 1 && okno.width >= ekran.width - 1
+            && okno.maxY >= ekran.maxY - 1
+    }
+
+    /// Ramka ekranu z AppKitu (początek w lewym DOLNYM rogu ekranu głównego) przeliczona
+    /// na współrzędne CGWindowList (lewy GÓRNY róg).
+    static func ramkaCG(_ ekran: CGRect, wysokoscGlownego h: CGFloat) -> CGRect {
+        CGRect(x: ekran.minX, y: h - ekran.maxY, width: ekran.width, height: ekran.height)
+    }
+
+    /// Ekran, na którym leży okno: ten ze środkiem okna, a gdy środek wypada między
+    /// ekranami — ten, z którym okno ma największą część wspólną.
+    static func ekranOkna(_ okno: CGRect, ekrany: [CGRect]) -> CGRect? {
+        let srodek = CGPoint(x: okno.midX, y: okno.midY)
+        if let e = ekrany.first(where: { $0.contains(srodek) }) { return e }
+        func wspolne(_ e: CGRect) -> CGFloat {
+            let c = e.intersection(okno)
+            return c.isNull ? 0 : c.width * c.height
+        }
+        return ekrany.filter { wspolne($0) > 0 }.max { wspolne($0) < wspolne($1) }
     }
 
     /// Ile czekać z chowaniem paska w pełnym ekranie i kiedy go wysunąć.

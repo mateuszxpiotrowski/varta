@@ -40,19 +40,6 @@ struct HoverBox<Content: View>: View {
     }
 }
 
-/// Folder Pobrane — to, co w Docku siedziało po prawej stronie kreski.
-struct PobraneButton: View {
-    var height: CGFloat
-
-    var body: some View {
-        BarIconButton(systemName: "arrow.down.circle", help: "Pobrane", height: height) {
-            if let url = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first {
-                NSWorkspace.shared.open(url)
-            }
-        }
-    }
-}
-
 /// Kosz: klik otwiera, upuszczenie pliku wyrzuca, menu kontekstowe opróżnia.
 /// Otwieranie i opróżnianie idzie przez Findera, bo Kosz to jego widok, nie zwykły folder.
 struct KoszButton: View {
@@ -350,6 +337,8 @@ final class WindowPeek {
     private var pokaz: DispatchWorkItem?
     private var schowaj: DispatchWorkItem?
     private var pid: pid_t = 0
+    /// Ekran, nad którego paskiem wisi podgląd — przy kilku monitorach nie zawsze główny.
+    private var ekran: NSRect = barScreenFrame
 
     func request(pid: pid_t, name: String, icon: NSImage, x: CGFloat) {
         guard Settings.shared.windowPeek else { return }
@@ -404,15 +393,15 @@ final class WindowPeek {
     /// odświeża się co sekundę, a ramka policzona przy otwarciu zostawałaby za duża
     /// albo obcinała ostatni kafelek. Woła `PeekModel`, gdy lista naprawdę się zmieni.
     ///
-    /// Przy spadku do jednego okna panel celowo zostaje, choć `present` by się dla
-    /// jednego nie otworzył: zabranie panelu sprzed kursora w trakcie patrzenia jest
-    /// gorsze niż jeden kafelek. Znika dopiero, gdy aplikacja zamknie wszystko.
+    /// Przy spadku do jednego okna panel zostaje (nawet bez miniatur, gdy `present`
+    /// by się dla jednego nie otworzył): zabranie panelu sprzed kursora w trakcie
+    /// patrzenia jest gorsze niż jeden kafelek. Znika, gdy aplikacja zamknie wszystko.
     func dopasujRamke(pid: pid_t, liczbaOkien: Int) {
         guard let p = panel, self.pid == pid, p.isVisible else { return }
         guard liczbaOkien > 0 else { hide(); return }
 
         // Panel rośnie i maleje symetrycznie, żeby nie uciekał spod kursora.
-        let nowa = Self.ramka(dla: liczbaOkien, srodek: p.frame.midX, ekran: barScreenFrame)
+        let nowa = Self.ramka(dla: liczbaOkien, srodek: p.frame.midX, ekran: ekran)
         guard abs(p.frame.width - nowa.width) > 0.5 || abs(p.frame.height - nowa.height) > 0.5
         else { return }
         p.setFrame(nowa, display: true, animate: false)
@@ -420,9 +409,15 @@ final class WindowPeek {
 
     private func present(pid: pid_t, name: String, icon: NSImage, x: CGFloat) {
         let okna = AppModel.shared.okna[pid] ?? []
-        guard okna.count > 1 else { hide(); return }   // jedno okno obsługuje sam klik
+        // Jak w Windows: podgląd także dla jednego okna — ale tylko z miniaturą. Bez niej
+        // kafelek z samą ikoną i tytułem nie mówi nic ponad to, co widać na przycisku.
+        let zMiniatura = Settings.shared.windowThumbs && CGPreflightScreenCaptureAccess()
+        // Okno zminimalizowane nie ma powierzchni, więc i miniatury.
+        guard okna.count > 1 || (okna.count == 1 && zMiniatura && !okna[0].minimized)
+        else { hide(); return }
 
-        let rect = Self.ramka(dla: okna.count, srodek: x, ekran: barScreenFrame)
+        ekran = ekranPodKursorem
+        let rect = Self.ramka(dla: okna.count, srodek: x, ekran: ekran)
 
         panel?.orderOut(nil)
         let p = makePanel(NSPanel.self, contentRect: rect, level: .popUpMenu,
@@ -499,6 +494,7 @@ struct WindowPeekView: View {
 struct AppMenuButton: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var settings = Settings.shared
+    @State private var lewo: CGFloat = 0
 
     var body: some View {
         HoverBox {
@@ -519,43 +515,10 @@ struct AppMenuButton: View {
         .frame(maxWidth: 240, alignment: .leading)
         // Menu ma wyrastać z lewej krawędzi przycisku, a nie z miejsca kliknięcia —
         // inaczej za każdym razem lądowało gdzie indziej, zwykle przesunięte w prawo.
-        // Nakładka, bo tylko wewnątrz GeometryReadera znamy położenie przycisku na ekranie.
-        .overlay {
-            GeometryReader { g in
-                Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        model.showAppMenu(atX: barScreenFrame.minX + g.frame(in: .global).minX)
-                    }
-            }
-        }
+        // Położenie przycisku czytamy z tła — nakładka do klikania zabierałaby podświetlenie.
+        .background(LewaKrawedz(x: $lewo))
+        .onTapGesture { model.showAppMenu(atX: ekranPodKursorem.minX + lewo) }
         .help("Menu aktywnej aplikacji (Plik, Edycja, Widok…)")
-    }
-}
-
-struct TrayView: View {
-    @ObservedObject var model: AppModel
-    @ObservedObject private var volume = VolumeMonitor.shared
-    @ObservedObject private var settings = Settings.shared
-
-    var body: some View {
-        HoverBox {
-            HStack(spacing: 10) {
-                Image(systemName: model.networkSymbol)
-                Image(systemName: volume.symbol)
-                if let b = model.battery {
-                    HStack(spacing: 3) {
-                        Image(systemName: b.symbol)
-                        Text("\(b.percent)%").font(.system(size: 11))
-                    }
-                }
-            }
-            .font(.system(size: 13))
-            .padding(.horizontal, 10)
-            .frame(height: settings.contentHeight)
-        }
-        .onTapGesture { model.showTrayMenu(atX: NSEvent.mouseLocation.x) }
-        .help("Szybkie ustawienia")
     }
 }
 
@@ -601,6 +564,7 @@ struct TaskbarView: View {
             // Kosz i Pobrane poszerzają prawą stronę; rezerwa rośnie symetrycznie,
             // żeby środkowe ikony nie wjechały pod nie.
             let dodatki = CGFloat((settings.showTrash ? 1 : 0) + (settings.showDownloads ? 1 : 0)) * 46
+                + (settings.showPower ? 40 : 0) + 24     // + rozdzielone ikony zasobnika
             let budget = max(220, geo.size.width - 2 * (Self.sideReserve + dodatki))
             let itemW = Self.itemWidth(count: items.count, budget: budget)
             let potrzebne = CGFloat(items.count) * (itemW + 2) + Self.startButtonWidth
@@ -611,8 +575,13 @@ struct TaskbarView: View {
                     Spacer()
                     if settings.showDownloads { PobraneButton(height: settings.buttonHeight) }
                     if settings.showTrash { KoszButton(height: settings.buttonHeight) }
-                    TrayView(model: model)
+                    HStack(spacing: 0) {
+                        SiecButton(model: model)
+                        GlosnoscButton()
+                        if let b = model.battery { BateriaButton(bateria: b) }
+                    }
                     ClockView()
+                    if settings.showPower { ZasilanieButton(height: settings.buttonHeight) }
                     // "Pokaż pulpit" – wąski pasek przy prawej krawędzi, jak w Windows
                     if settings.showDesktopButton {
                         Rectangle()

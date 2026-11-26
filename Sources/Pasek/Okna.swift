@@ -48,11 +48,49 @@ struct WindowInfo: Identifiable, Equatable {
     let minimized: Bool
     let frame: CGRect
     let element: AXUIElement?
+    /// Widoczne teraz na którymś ekranie (bieżące biurko).
+    var naEkranie = false
+    /// Okno na pełnym ekranie — ma własne biurko.
+    var pelnyEkran = false
 
     /// `element` celowo poza porównaniem: AX oddaje przy każdym odczycie nowy uchwyt
     /// do tego samego okna, więc porównywanie go znaczyłoby „zawsze się zmieniło".
     static func == (a: WindowInfo, b: WindowInfo) -> Bool {
         a.id == b.id && a.title == b.title && a.minimized == b.minimized && a.frame == b.frame
+            && a.naEkranie == b.naEkranie && a.pelnyEkran == b.pelnyEkran
+            && (a.element == nil) == (b.element == nil)
+    }
+}
+
+/// Elementy Dostępności okien z innych biurek, znalezione przez `PrywatneAPI`.
+/// Szukanie kosztuje kilkaset zapytań do aplikacji, więc robimy je raz na okno:
+/// znalezione trzymamy, a nieznalezione zapamiętujemy, żeby nie szukać co 3 sekundy.
+final class ZdalneOkna {
+    static let shared = ZdalneOkna()
+    private let blokada = NSLock()
+    private var znane: [pid_t: [CGWindowID: AXUIElement]] = [:]
+    private var bezSkutku: [pid_t: [CGWindowID: Date]] = [:]
+
+    /// Elementy dla okien `szukane`; brakujące dociąga, o ile nie szukano ich niedawno.
+    func elementy(pid: pid_t, szukane: Set<CGWindowID>) -> [CGWindowID: AXUIElement] {
+        blokada.lock()
+        var juz = znane[pid] ?? [:]
+        let niedawno = (bezSkutku[pid] ?? [:]).filter { Date().timeIntervalSince($0.value) < 30 }
+        blokada.unlock()
+
+        let brakujace = szukane.subtracting(juz.keys).subtracting(niedawno.keys)
+        if !brakujace.isEmpty {
+            let nowe = PrywatneAPI.elementyOkien(pid: pid, szukane: brakujace)
+            juz.merge(nowe) { _, n in n }
+            blokada.lock()
+            // Okna, których już nie ma, wypadają z pamięci razem z ich numerami.
+            znane[pid] = juz.filter { szukane.contains($0.key) }
+            var nieudane = niedawno
+            for id in brakujace where nowe[id] == nil { nieudane[id] = Date() }
+            bezSkutku[pid] = nieudane
+            blokada.unlock()
+        }
+        return juz.filter { szukane.contains($0.key) }
     }
 }
 
@@ -122,10 +160,30 @@ enum WindowList {
     }
 
     private static func windows(pid: pid_t, surowe: [Raw]) -> [WindowInfo] {
-        let ax = AXMenuMirror.shared.axWindows(pid: pid)
+        var ax = AXMenuMirror.shared.axWindows(pid: pid)
+        let ekrany = ekranyCGzTla
+        // Okna poza bieżącym biurkiem, których Dostępność nie pokazała, a które wyglądają
+        // na prawdziwe: mają tytuł albo są wielkości ekranu (pełny ekran). Ich elementy
+        // dociągamy osobno — bez nich nie da się do nich przełączyć ani ich nazwać.
+        if AXMenuMirror.isTrusted {
+            let znaneNumery = Set(ax.compactMap(\.id))
+            let doSzukania = Set(surowe.filter { r in
+                guard !r.onscreen, !znaneNumery.contains(r.id) else { return false }
+                if !r.name.isEmpty { return true }
+                guard let e = Reguly.ekranOkna(r.frame, ekrany: ekrany) else { return false }
+                return Reguly.kandydatNaPelnyEkran(okno: r.frame, ekran: e)
+            }.map(\.id))
+            if !doSzukania.isEmpty {
+                for (_, el) in ZdalneOkna.shared.elementy(pid: pid, szukane: doSzukania) {
+                    if let w = AXMenuMirror.oknoAX(el) { ax.append(w) }
+                }
+            }
+        }
         var out: [WindowInfo] = []
         for r in surowe {
-            let dopasowane = ax.first { Reguly.taSamaRamka($0.frame, r.frame) }
+            // Najpierw po numerze okna (pewne), po ramce tylko dla elementów bez numeru.
+            let dopasowane = ax.first { $0.id == r.id }
+                ?? ax.first { $0.id == nil && Reguly.taSamaRamka($0.frame, r.frame) }
             guard Reguly.oknoPrawdziwe(naEkranie: r.onscreen, tytul: r.name,
                                        znaneAX: dopasowane != nil,
                                        axOdpowiedzialo: !ax.isEmpty) else { continue }
@@ -140,7 +198,12 @@ enum WindowList {
                                   // reguła „poza ekranem = zminimalizowane".
                                   minimized: dopasowane?.minimized ?? (ax.isEmpty ? !r.onscreen : false),
                                   frame: r.frame,
-                                  element: dopasowane?.element))
+                                  element: dopasowane?.element,
+                                  naEkranie: r.onscreen,
+                                  pelnyEkran: dopasowane?.pelnyEkran
+                                      ?? Reguly.ekranOkna(r.frame, ekrany: ekrany).map {
+                                          Reguly.kandydatNaPelnyEkran(okno: r.frame, ekran: $0)
+                                      } ?? false))
         }
         return out
     }
@@ -309,6 +372,11 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
             mi.isEnabled = false
             menu.addItem(mi)
         }
+        let r = Rozmieszczanie.shared
+        if r.wlaczone && r.wMenuPaska {
+            menu.addItem(.separator())
+            menu.addItem(r.menu())
+        }
         popUpAboveBar(menu, x: x)
     }
 
@@ -317,6 +385,27 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
         let frame: CGRect
         let title: String
         let minimized: Bool
+        /// Numer okna w CGWindowList, gdy system go zdradził.
+        let id: CGWindowID?
+        let pelnyEkran: Bool
+    }
+
+    /// Jedno okno z Dostępności albo `nil`, gdy to paleta, panel czy dymek.
+    ///
+    /// Zminimalizowane okno zgłasza subrole AXDialog, a nie AXStandardWindow:
+    /// sprawdzone na tym samym oknie TextEdit przed minimalizacją, po niej i po
+    /// przywróceniu. Sam filtr po subrole wycinałby więc wszystko, co leży w Docku,
+    /// czyli dokładnie te okna, których CGWindowList nie umie nazwać.
+    static func oknoAX(_ w: AXUIElement) -> AXWindow? {
+        let zminimalizowane = axBool(w, kAXMinimizedAttribute) ?? false
+        guard zminimalizowane
+                || axString(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
+              let frame = axFrame(w) else { return nil }
+        return AXWindow(element: w, frame: frame,
+                        title: axString(w, kAXTitleAttribute) ?? "",
+                        minimized: zminimalizowane,
+                        id: PrywatneAPI.numerOkna(w),
+                        pelnyEkran: axBool(w, "AXFullScreen") ?? false)
     }
 
     /// Okna widziane przez Dostępność. Czytane dopiero na żądanie: zapytania AX to
@@ -329,20 +418,7 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
         AXUIElementSetMessagingTimeout(appEl, 0.4)
         guard let all = axValue(appEl, kAXWindowsAttribute) as? [AXUIElement] else { return [] }
         // Pomiń palety i panele – interesują nas zwykłe okna dokumentów.
-        //
-        // Zminimalizowane okno zgłasza subrole AXDialog, a nie AXStandardWindow:
-        // sprawdzone na tym samym oknie TextEdit przed minimalizacją, po niej i po
-        // przywróceniu. Sam filtr po subrole wycinałby więc wszystko, co leży w Docku,
-        // czyli dokładnie te okna, których CGWindowList nie umie nazwać.
-        return all.compactMap { w in
-            let zminimalizowane = axBool(w, kAXMinimizedAttribute) ?? false
-            guard zminimalizowane
-                    || axString(w, kAXSubroleAttribute) == (kAXStandardWindowSubrole as String),
-                  let frame = axFrame(w) else { return nil }
-            return AXWindow(element: w, frame: frame,
-                            title: axString(w, kAXTitleAttribute) ?? "",
-                            minimized: zminimalizowane)
-        }
+        return all.compactMap(Self.oknoAX)
     }
 
     /// Zwraca nil, gdy jest co najwyżej jedno okno – wtedy klik w przycisk ma po prostu
@@ -380,23 +456,31 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
     /// zabierała na przestrzeń poprzedniego okna, a samo podniesienie nie zmienia przestrzeni.
     static func raise(_ w: WindowInfo, pid: pid_t) {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
-        guard let el = w.element else {
-            AppModel.shared.przywolaj(app)
-            return
-        }
-        // AX to synchroniczne IPC do obcego procesu — nie na głównym wątku.
+        app.unhide()
+        // AX i serwer okien to IPC — nie na głównym wątku.
         DispatchQueue.global(qos: .userInitiated).async {
-            if w.minimized {
-                AXUIElementSetAttributeValue(el, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+            if let el = w.element {
+                if w.minimized {
+                    AXUIElementSetAttributeValue(el, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                }
+                AXUIElementSetAttributeValue(el, kAXMainAttribute as CFString, kCFBooleanTrue)
+                AXUIElementPerformAction(el, kAXRaiseAction as CFString)
             }
-            AXUIElementSetAttributeValue(el, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+            // Przełączenie na TO okno, razem z jego biurkiem — także pełnoekranowym.
+            // Nie potrzebuje Dostępności, więc działa nawet bez elementu.
+            let przelaczone = !w.minimized || w.element != nil
+                ? PrywatneAPI.przelaczNaOkno(pid: pid, id: w.id) : false
+            dziennikPaska.notice("podgląd → okno \(w.id) (\(app.localizedName ?? "?", privacy: .public)): pełny ekran=\(w.pelnyEkran), element=\(w.element != nil), przełączone=\(przelaczone)")
             DispatchQueue.main.async {
-                AppModel.shared.przywolaj(app)
+                // Aktywacja aplikacji przeniosłaby na biurko jej OSTATNIEGO okna, więc
+                // tylko wtedy, gdy przełączenie na okno się nie udało.
+                if !przelaczone { AppModel.shared.przywolaj(app) }
                 // Po aktywacji jeszcze raz: część aplikacji przy aktywacji wysuwa na wierzch
                 // własne „ostatnie" okno i przykrywa nim wybrane.
-                DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
-                    AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+                if let el = w.element {
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
+                        AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+                    }
                 }
             }
         }
@@ -417,6 +501,7 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
         guard isTrusted else { AppModel.shared.przywolaj(app); return }
         let pid = app.processIdentifier
         let ekrany = ekranyCG            // NSScreen tylko z głównego wątku
+        app.unhide()
         DispatchQueue.global(qos: .userInitiated).async {
             let okna = WindowList.windows(pid: pid)
             let zminimalizowane = Set(okna.filter(\.minimized).map(\.id))
@@ -427,6 +512,20 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
             }
             let tylkoWDocku = !okna.isEmpty && okna.allSatisfy(\.minimized) && !pelnoekranoweGdzieIndziej
             let doPrzywrocenia = tylkoWDocku ? okna.first { $0.element != nil } : nil
+            // Okno na innym biurku (np. pełny ekran): przełączamy prosto na nie, jak Dock.
+            // CGWindowList podaje okna od najwyżej leżącego, więc pierwsze to ostatnio używane.
+            // Bez tego aktywacja wysyłała aplikacji „otwórz ponownie", na co przeglądarka
+            // potrafi odpowiedzieć nowym pustym oknem na bieżącym biurku.
+            if doPrzywrocenia == nil, let cel = okna.first(where: { !$0.minimized }),
+               PrywatneAPI.przelaczNaOkno(pid: pid, id: cel.id) {
+                dziennikPaska.notice("ikona → okno \(cel.id) na innym biurku (\(app.localizedName ?? "?", privacy: .public)), pełny ekran=\(cel.pelnyEkran)")
+                if let el = cel.element {
+                    DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
+                        AXUIElementPerformAction(el, kAXRaiseAction as CFString)
+                    }
+                }
+                return
+            }
             if let w = doPrzywrocenia, let el = w.element {
                 AXUIElementSetAttributeValue(el, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
                 AXUIElementSetAttributeValue(el, kAXMainAttribute as CFString, kCFBooleanTrue)

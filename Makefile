@@ -1,7 +1,7 @@
 # Varta — budowanie, instalacja i testy. Wystarczą Command Line Tools (bez Xcode).
 #
 #   make              zbuduj, podpisz, zainstaluj do ~/Applications i uruchom
-#   make test         testy (kursory, koło menu, reguły paska)
+#   make test         testy (kursory, koło menu, reguły paska, geometria okien)
 #   make certyfikat   jednorazowo: własny certyfikat, żeby zgody przeżywały przebudowy
 #   make ikona        narysuj ikonę od nowa
 #   make clean
@@ -13,9 +13,11 @@ APP     := Varta.app
 DEST    := $(HOME)/Applications/$(APP)
 CERT    := Varta Lokalny Podpis
 KEYCH   := $(HOME)/Library/Keychains/login.keychain-db
-SRC     := $(wildcard Sources/Pasek/*.swift Sources/Kursory/*.swift)
+SRC     := $(wildcard Sources/Pasek/*.swift Sources/Kursory/*.swift Sources/Rozmieszczanie/*.swift \
+                     Sources/Wyszukiwanie/*.swift)
 # Testy kompilują tylko kod bez interfejsu: czystą logikę paska i silnik kursorów.
-TESTSRC := Sources/Pasek/Reguly.swift $(addprefix Sources/Kursory/,CursorAPI.swift CursorDecoder.swift \
+TESTSRC := Sources/Pasek/Reguly.swift Sources/Pasek/Nawigacja.swift Sources/Pasek/Szukanie.swift Sources/Pasek/Pliki.swift \
+           Sources/Rozmieszczanie/Geometria.swift Sources/Wyszukiwanie/Silnik.swift $(addprefix Sources/Kursory/,CursorAPI.swift CursorDecoder.swift \
            CursorStore.swift BuiltInCursors.swift RadialMenu.swift FinderWheel.swift CapeFile.swift \
            WheelAction.swift Kursory.swift)
 # Command Line Tools 27 mają SDK, w którym `@State` w SwiftUI jest makrem — a wtyczki

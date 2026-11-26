@@ -180,6 +180,141 @@ enum Pobrane {
     }
 }
 
+// MARK: Kosz
+
+/// Kosz: klik pokazuje ostatnio usunięte rzeczy i przyciski „Otwórz" / „Opróżnij",
+/// upuszczenie pliku na ikonę wyrzuca go do Kosza.
+struct KoszButton: View {
+    var height: CGFloat
+    @State private var cel = false
+
+    var body: some View {
+        ZasobnikPrzycisk(help: "Kosz", wysokosc: height, otworz: Kosz.pokazMenu) {
+            Image(systemName: cel ? "trash.fill" : "trash")
+                .font(.system(size: 18, weight: .medium))
+                .frame(width: 28)
+        }
+        .onDrop(of: [.fileURL], isTargeted: $cel) { providers in
+            for p in providers where p.canLoadObject(ofClass: URL.self) {
+                _ = p.loadObject(ofClass: URL.self) { url, _ in
+                    guard let url, url.isFileURL else { return }
+                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                }
+            }
+            return true
+        }
+    }
+}
+
+enum Kosz {
+    /// Co wiemy o Koszu. macOS chroni jego zawartość: listę plików daje dopiero pełny
+    /// dostęp do dysku. Bez niego pytamy Findera o samą liczbę elementów (wystarczy
+    /// zgoda na Automatyzację Findera, ta sama co przy kole menu).
+    enum Stan {
+        case pliki([Pobrane.Plik], liczba: Int)
+        case liczba(Int?)
+    }
+
+    private static let kolejka = DispatchQueue(label: "pl.mateusz.varta.kosz", qos: .userInitiated)
+
+    static func pokazMenu(x: CGFloat, ekran: NSRect) {
+        kolejka.async {
+            let stan = odczytaj()
+            DispatchQueue.main.async { popUpAboveBar(menu(stan), x: x, ekran: ekran) }
+        }
+    }
+
+    static var folder: URL? { FileManager.default.urls(for: .trashDirectory, in: .userDomainMask).first }
+
+    private static func odczytaj() -> Stan {
+        if let folder,
+           let pliki = try? FileManager.default.contentsOfDirectory(
+               at: folder, includingPropertiesForKeys: [.addedToDirectoryDateKey], options: [.skipsHiddenFiles]) {
+            // „Dodano do folderu" w Koszu to chwila usunięcia.
+            let wedlugUsuniecia = pliki.map { u in
+                Pobrane.Plik(url: u, pobrano: (try? u.resourceValues(forKeys: [.addedToDirectoryDateKey]))?
+                    .addedToDirectoryDate ?? .distantPast)
+            }.sorted { $0.pobrano > $1.pobrano }
+            return .pliki(Array(wedlugUsuniecia.prefix(3)), liczba: pliki.count)
+        }
+        return .liczba(liczbaWedlugFindera())
+    }
+
+    private static func liczbaWedlugFindera() -> Int? {
+        var blad: NSDictionary?
+        let wynik = NSAppleScript(source: "tell application \"Finder\" to count items of trash")?
+            .executeAndReturnError(&blad)
+        guard blad == nil, let wynik else { return nil }
+        return Int(wynik.int32Value)
+    }
+
+    static func menu(_ stan: Stan) -> NSMenu {
+        let m = NSMenu()
+        var pusty = false
+        switch stan {
+        case .pliki(let pliki, let liczba):
+            if pliki.isEmpty {
+                pusty = true
+                m.addItem(naglowek("Kosz jest pusty"))
+            } else {
+                m.addItem(naglowek("W Koszu: \(liczba) \(odmiana(liczba)) — ostatnio usunięte:"))
+                let czas = RelativeDateTimeFormatter()
+                czas.locale = Locale(identifier: "pl_PL")
+                czas.unitsStyle = .short
+                for p in pliki {
+                    let item = ActionItem(FileManager.default.displayName(atPath: p.url.path)) {
+                        NSWorkspace.shared.activateFileViewerSelecting([p.url])
+                    }
+                    let ikona = NSWorkspace.shared.icon(forFile: p.url.path)
+                    ikona.size = NSSize(width: 32, height: 32)
+                    item.image = ikona
+                    if #available(macOS 14.4, *), p.pobrano != .distantPast {
+                        item.subtitle = "usunięto " + czas.localizedString(for: p.pobrano, relativeTo: Date())
+                    }
+                    item.toolTip = "Pokaż w Koszu"
+                    m.addItem(item)
+                }
+            }
+        case .liczba(let liczba):
+            if let liczba {
+                pusty = liczba == 0
+                m.addItem(naglowek(liczba == 0 ? "Kosz jest pusty" : "W Koszu: \(liczba) \(odmiana(liczba))"))
+            }
+            if !pusty {
+                m.addItem(naglowek("Ostatnio usunięte widać z pełnym dostępem do dysku"))
+                m.addItem(ActionItem("Nadaj dostęp…", symbol: "lock.open") {
+                    openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
+                })
+            }
+        }
+        m.addItem(.separator())
+        m.addItem(ActionItem("Otwórz Kosz", symbol: "trash") {
+            Power.appleScript("tell application \"Finder\"\nopen trash\nactivate\nend tell")
+        })
+        // Finder sam pyta o potwierdzenie, zgodnie z ustawieniem użytkownika.
+        let oproznij = ActionItem("Opróżnij Kosz…", symbol: "trash.slash") {
+            Power.appleScript("tell application \"Finder\"\nactivate\nempty trash\nend tell")
+        }
+        oproznij.isEnabled = !pusty
+        m.addItem(oproznij)
+        m.autoenablesItems = false
+        return m
+    }
+
+    private static func naglowek(_ t: String) -> NSMenuItem {
+        let i = NSMenuItem(title: t, action: nil, keyEquivalent: "")
+        i.isEnabled = false
+        return i
+    }
+
+    /// 1 element, 2–4 elementy, 5 elementów, 22 elementy, 25 elementów.
+    static func odmiana(_ n: Int) -> String {
+        if n == 1 { return "element" }
+        let j = n % 10, d = n % 100
+        return (2...4).contains(j) && !(12...14).contains(d) ? "elementy" : "elementów"
+    }
+}
+
 // MARK: Sieć, głośność, bateria
 
 struct SiecButton: View {

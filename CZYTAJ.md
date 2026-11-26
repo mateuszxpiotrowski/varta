@@ -45,8 +45,40 @@ Nagrywanie ekranu, Automatyzacja Findera) z opisem, do czego służą, i przeł�
     skróty („vsc” = Visual Studio Code), częściej używane wyżej;
   - **rachunki** — „12*7+3”, „(2+3)^4”; Enter kopiuje wynik do schowka;
   - **panele Ustawień systemowych** — „bluetooth”, „dzwiek”, „ekran”, „uprawnienia”;
+  - **pliki i foldery** z katalogu domowego (indeks Spotlight) — **najpierw otwierane
+    w ostatnich 90 dniach**, od najświeższego, pod nimi reszta według dopasowania nazwy.
+    Ostatnio otwierane Varta trzyma w pamięci, więc pojawiają się od pierwszej litery;
+    resztę dokłada Spotlight po chwili. Prawy klik: Pokaż w Finderze, Kopiuj ścieżkę.
+    **Podstawowe miejsca** (Dokumenty, Biurko — także jako „pulpit", Pobrane, Obrazki, Filmy,
+    Muzyka, Aplikacje, katalog domowy, iCloud Drive) są zawsze na górze, już po 2–3 literach
+    polskiej albo angielskiej nazwy. Pliki z Dokumentów, Biurka i Pobranych wymagają zgody
+    na te foldery (macOS pyta raz; Ustawienia → Zgody) — bez niej Spotlight ich Varcie nie pokazuje;
+    Wyłączysz w Ustawieniach → Menu Start → Wyszukiwanie;
+  - **„Szukaj w zawartości plików”** — otwiera wyszukiwanie zaawansowane (też ikoną lupy
+    z kartką w polu szukania);
   - na końcu zawsze wyszukiwanie w internecie.
+- **Wyszukiwanie zaawansowane** (osobne okno) szuka w treści plików, jak `grep`: domyślnie na
+  **całym dysku** bez ukrytych plików (albo w wybranym folderze). Zakres **„Dokumenty”**
+  (domyślny) to PDF, Word, RTF, ODT, TXT, MD, CSV, poczta i skany — bez kodu programów,
+  folderów projektów (z `.git`) i folderów systemu oraz aplikacji; **„Wszystkie pliki”** szuka
+  wszędzie, także w kodzie. Dalej: z opcjami wielkość liter (`-i`), całe wyrazy (`-w`), wyrażenia regularne (`-E`),
+  bez polskich znaków, maska plików („*.swift, *.txt”), ukryte pliki i pomijane foldery
+  (domyślnie node_modules, .git, Library…). Czyta też PDF, DOCX, DOC, RTF i ODT, a **skany**
+  (PDF-y bez warstwy tekstu, same zdjęcia stron) rozpoznaje wbudowanym w macOS OCR, po polsku
+  i angielsku — każdy skan raz, potem tekst bierze z pamięci (`~/Library/Caches/pl.mateusz.varta/ocr`).
+  Pierwsze szukanie ze skanami trwa dłużej (ok. 200 skanów — 2 minuty), kolejne sekundy.
+  Opcjonalnie OCR także zdjęć i zrzutów ekranu. Pomija pliki
+  binarne i większe niż wybrany limit; rozumie UTF-8 i Windows-1250. Wyniki pojawiają się na
+  bieżąco, pogrupowane po plikach, z numerem wiersza i podświetlonym trafieniem. Podwójny klik
+  otwiera plik — w VS Code, Cursorze, Zedzie, Sublime czy BBEdit od razu na tym wierszu;
+  prawy klik: Pokaż w Finderze, kopiuj ścieżkę (także z numerem wiersza) albo cały wiersz.
+  Pliki czyta równolegle na wszystkich rdzeniach: cały dysk (ok. 95 tys. plików) w ok. 5 s.
 - **Skrót:** Option + Spacja otwiera Start, Esc zamyka (skrót da się zmienić w ustawieniach).
+- **Zamiast Spotlight:** ⌘ Spacja, ⌥⌘ Spacja i klawisz Spotlight (F4 z lupą) otwierają
+  wyszukiwanie Varty. Na czas działania Varty skrót Spotlight jest wyłączony, a klawisz z lupą
+  przemapowany (na F18); po zamknięciu Varty albo wyłączeniu przełącznika (Ustawienia →
+  Menu Start → „Zamiast Spotlight") Spotlight wraca od razu. Ustawienia systemowe na dysku
+  zostają nietknięte.
 
 ### Ustawienia
 Menu Start → **koło zębate** w stopce. Trzy zakładki:
@@ -84,6 +116,38 @@ Wyłącz „Varta zastępuje Dock" w ustawieniach albo wybierz w menu Start → 
   Ustawienia systemowe → Centrum sterowania → „Automatycznie ukrywaj i pokazuj pasek menu" = Zawsze.
 - **Podgląd okien** działa na każdym poziomie zgód: bez niczego pokazuje ikony i „Okno 1, 2…",
   z Nagrywaniem ekranu miniatury i tytuły, z Dostępnością podnosi konkretne okno.
+
+---
+
+## Rozmieszczanie okien
+
+To samo co Spectacle: skrót klawiszowy ustawia aktywne okno w połowie, ćwiartce czy trzeciej
+części ekranu. Ustawienia Varty → **Rozmieszczanie okien**. Wymaga zgody na Dostępność.
+
+| Akcja | Skrót (zestaw „Varta") |
+|---|---|
+| **W lewo / w prawo** — kolejne naciśnięcia na tym samym oknie: ½ → ¼ góra → ¼ dół → ⅓ z boku → ⅓ środek | **⌥⌘← ⌥⌘→** |
+| Lewa / prawa / górna / dolna połowa | ⌃⌥← ⌃⌥→ ⌃⌥↑ ⌃⌥↓ |
+| Ćwiartki: lewa górna, prawa górna, lewa dolna, prawa dolna | ⌃⌥U ⌃⌥I ⌃⌥J ⌃⌥K |
+| Trzecie: lewa, środkowa, prawa / dwie trzecie: lewe, prawe | ⌃⌥D ⌃⌥F ⌃⌥G / ⌃⌥E ⌃⌥T |
+| Cały ekran / prawie cały / wyśrodkuj / pełna wysokość | ⌃⌥↩ ⌃⌥⇧↩ ⌃⌥C ⌃⌥⇧↑ |
+| Większe / mniejsze | ⌃⌥= ⌃⌥- |
+| Na następny / poprzedni monitor | ⌃⌥⌘→ ⌃⌥⌘← |
+| Cofnij / ponów | ⌃⌥Z ⌃⌥⇧Z |
+
+- **Kolejne naciśnięcie** skrótu połowy lub ćwiartki zmienia szerokość: ½ → ⅔ → ⅓ (można
+  wyłączyć; główne ⌥⌘←/→ przechodzą po swoich krokach zawsze).
+- **Zestaw „Jak w Spectacle"** przestawia wszystko na skróty Spectacle (⌥⌘← to tam zwykła
+  połowa, ⌥⌘F…). ⌥⌘←/→ w obu zestawach zabiera przeglądarkom przełączanie kart — karty
+  przełącza też ⌃⇥.
+- **Każdy skrót** można nagrać od nowa (klik w pole, naciśnięcie kombinacji; Esc anuluje,
+  ⌫ usuwa). Konflikty z innym skrótem Varty i skróty zajęte przez inne aplikacje są oznaczone.
+- **Odstęp** między oknami i od krawędzi ekranu — suwak 0–40 pt.
+- **Własne układy**: dowolny prostokąt ekranu narysowany myszą na siatce (1–24 kolumn
+  i wierszy) albo wpisany w procentach, z własnym skrótem i kilkoma krokami cyklu.
+  Zapis i wczytywanie z pliku JSON — do przeniesienia na inny komputer.
+- **Bez klawiatury**: klik w nazwę aktywnej aplikacji na pasku → „Rozmieść okno".
+- Okien na pełnym ekranie skróty nie ruszają.
 
 ---
 

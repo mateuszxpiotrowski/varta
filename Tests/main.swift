@@ -6,5 +6,8 @@ MainActor.assumeIsolated {
     packTests()
     actionTests()
     pasekTests()
+    rozmieszczanieTests()
+    plikiTests()
+    wyszukiwanieTests()
     Check.finish()
 }

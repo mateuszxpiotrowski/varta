@@ -91,8 +91,8 @@ final class StartMenu: NSObject, NSWindowDelegate {
             guard let self, self.panel.isKeyWindow else { return e }
             let model = AppModel.shared
             switch Int(e.keyCode) {
-            case kVK_DownArrow: model.moveSelection(model.browseStep); return nil
-            case kVK_UpArrow: model.moveSelection(-model.browseStep); return nil
+            case kVK_DownArrow: model.moveSelection(1); return nil
+            case kVK_UpArrow: model.moveSelection(-1); return nil
             case kVK_RightArrow: return model.moveSelectionHorizontally(1) ? nil : e
             case kVK_LeftArrow: return model.moveSelectionHorizontally(-1) ? nil : e
             case kVK_Escape: self.hide(); return nil
@@ -110,6 +110,7 @@ final class StartMenu: NSObject, NSWindowDelegate {
     func show() {
         if panel.isVisible { return }
         WindowPeek.shared.hide()
+        if Settings.shared.szukajPlikow { WyszukiwaniePlikow.shared.odswiezOstatnie() }
         let f = ekranPodKursorem
         let s = Config.startSize(na: f)
         let final = NSRect(x: f.midX - s.width / 2, y: f.minY + Config.barHeight + 10,

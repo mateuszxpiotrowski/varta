@@ -74,6 +74,21 @@ struct MenuStartForm: View {
                     }
                 }
             }
+            Section {
+                Toggle("Szukaj także plików i folderów", isOn: $settings.szukajPlikow)
+            } header: {
+                Text("Wyszukiwanie")
+            } footer: {
+                Text("Pliki i foldery z katalogu domowego, z indeksu Spotlight. Na górze te otwierane w ostatnich 90 dniach — od najświeższego; pozostałe pod nimi.")
+            }
+            Section {
+                Toggle("⌘ Spacja i ⌥⌘ Spacja otwierają wyszukiwanie Varty", isOn: $settings.zamiastSpotlight)
+                Toggle("Klawisz Spotlight (F4 z lupą) otwiera wyszukiwanie Varty", isOn: $settings.klawiszSpotlight)
+            } header: {
+                Text("Zamiast Spotlight")
+            } footer: {
+                Text("Na czas działania Varty skrót Spotlight jest wyłączony, a klawisz z lupą przemapowany. Po wyłączeniu przełącznika albo zamknięciu Varty Spotlight wraca od razu — ustawienia systemowe na dysku zostają nietknięte.")
+            }
         }
         .formStyle(.grouped)
     }
@@ -134,11 +149,18 @@ struct VartaSettingsView: View {
     }
 }
 
+/// Zakładka, którą ustawienia mają pokazać przy następnym otwarciu.
+final class NawigacjaUstawien: ObservableObject {
+    static let shared = NawigacjaUstawien()
+    @Published var zadany: Panel?
+}
+
 final class SettingsWindow {
     static let shared = SettingsWindow()
     private var window: NSWindow?
 
-    func show() {
+    func show(panel: Panel? = nil) {
+        if let panel { NawigacjaUstawien.shared.zadany = panel }
         if window == nil {
             let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 860, height: 660),
                              styleMask: [.titled, .closable, .resizable],

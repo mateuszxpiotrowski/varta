@@ -85,12 +85,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var dodatkowe: [PasekEkranu] = []
     private var wszystkie: [PasekEkranu] { [glowny] + dodatkowe }
     private var ekranyWatch: AnyCancellable?
+    private var spotlightWatch: AnyCancellable?
     private var hotKey: HotKey?
     private var settingsWatch: AnyCancellable?
     private var dockWatch: AnyCancellable?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Migracja.zRozdzielnychAplikacji()
+        zamykajNaSygnal()
         _ = AppModel.shared
 
         // Kursory i koło menu stawiają się w całości we własnych `init()`: wczytują
@@ -105,8 +107,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         positionBar()
 
         StartMenu.shared.setup()
-        Settings.shared.onHotKeyChange = { [weak self] in self?.installHotKey() }
+        Settings.shared.onHotKeyChange = { [weak self] in
+            self?.installHotKey()
+            Rozmieszczanie.shared.zarejestruj()   // konflikt z menu Start mógł się zmienić
+        }
         installHotKey()
+        Rozmieszczanie.shared.zarejestruj()
+        if Settings.shared.szukajPlikow { WyszukiwaniePlikow.shared.odswiezOstatnie() }
+        WyszukiwaniePlikow.zainstalujDiagnostyke()
+        DiagnostykaWyszukiwania.zainstaluj()
+        WyszukiwaniePlikow.dostepPrzyStarcie = WyszukiwaniePlikow.maDostep() == true
+        WyszukiwaniePlikow.pelnyDostepPrzyStarcie = WyszukiwaniePlikow.maPelnyDostep()
+        WyszukiwaniePlikow.poNowejZgodzie = { Power.uruchomPonownie() }
+        if Settings.shared.szukajPlikow && !UserDefaults.standard.bool(forKey: WyszukiwaniePlikow.kluczZapytano) {
+            // Chwilę po starcie, żeby okno zgody nie zderzyło się z ekranem powitalnym.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 4) { WyszukiwaniePlikow.poprosODostep() }
+        }
+        // Przy starcie i po każdej zmianie przełączników (pierwsza wartość przychodzi od razu).
+        spotlightWatch = Settings.shared.$zamiastSpotlight
+            .combineLatest(Settings.shared.$klawiszSpotlight)
+            .sink { _ in DispatchQueue.main.async { ZamiastSpotlight.zastosuj() } }
 
         // @Published zgłasza zmianę przed zapisem wartości, stąd przeskok na następny obieg.
         settingsWatch = Settings.shared.$barHeight.sink { [weak self] _ in
@@ -165,6 +185,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     private var straznik: Timer?
+
+    /// Spotlight wraca do systemu przy każdym zamknięciu — także przez „Przywróć paski
+    /// macOS i zakończ".
+    func applicationWillTerminate(_ notification: Notification) {
+        ZamiastSpotlight.przywroc()
+    }
+
+    /// `kill`, wylogowanie przez launchd, przebudowa przez `make` — SIGTERM domyślnie
+    /// kończy proces od razu, bez `applicationWillTerminate`, i Spotlight zostawałby
+    /// wyłączony do wylogowania. Zamieniamy go na zwykłe zamknięcie aplikacji.
+    private var sygnalTerm: DispatchSourceSignal?
+
+    private func zamykajNaSygnal() {
+        signal(SIGTERM, SIG_IGN)
+        let zrodlo = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        zrodlo.setEventHandler { NSApp.terminate(nil) }
+        zrodlo.resume()
+        sygnalTerm = zrodlo
+    }
 
     /// Ekran logowania znika z animacją, a monitory budzą się po kolei, więc stan
     /// odświeżamy kilka razy i za każdym razem stosujemy go od nowa — nawet gdy
@@ -249,6 +288,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func positionBar() {
         let ekran = barScreenFrame
         guard ekran.width > 0, ekran.height > 0 else { return }
+        _ = ekranyCG                      // odświeża kopię ekranów dla wątków w tle
         glowny.ekran = ekran
         glowny.ustaw()
         ustawDodatkowe()

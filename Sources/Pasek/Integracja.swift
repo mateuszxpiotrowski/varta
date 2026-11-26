@@ -76,6 +76,10 @@ final class Zgody: ObservableObject {
     @Published private(set) var dostepnosc = false
     @Published private(set) var nagrywanie = false
     @Published private(set) var finder: Stan = .nieznany
+    @Published private(set) var foldery: Stan = .nieznany
+    @Published private(set) var pelnyDostep = false
+    /// Zgoda na pliki zmieniła się od startu — Spotlight zobaczy ją dopiero po restarcie.
+    @Published private(set) var trzebaRestartu = false
 
     private var timer: Timer?
     private static let queue = DispatchQueue(label: "pl.mateusz.varta.zgody", qos: .utility)
@@ -92,6 +96,18 @@ final class Zgody: ObservableObject {
         dostepnosc = AXIsProcessTrusted()
         nagrywanie = CGPreflightScreenCaptureAccess()
         sprawdzFindera(pytaj: false)
+        Self.queue.async { [weak self] in
+            let stan: Stan = WyszukiwaniePlikow.maDostep().map { $0 ? .jest : .brak } ?? .nieznany
+            let pelny = WyszukiwaniePlikow.maPelnyDostep()
+            let restart = (stan == .jest && !WyszukiwaniePlikow.dostepPrzyStarcie)
+                || (pelny && !WyszukiwaniePlikow.pelnyDostepPrzyStarcie)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.foldery != stan { self.foldery = stan }
+                if self.pelnyDostep != pelny { self.pelnyDostep = pelny }
+                if self.trzebaRestartu != restart { self.trzebaRestartu = restart }
+            }
+        }
     }
 
     func poprosODostepnosc() {
@@ -144,6 +160,35 @@ struct ZgodyView: View {
                     openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_Automation")
                 } else {
                     zgody.poprosOFindera()
+                }
+            }
+            wiersz("Pełny dostęp do dysku (zalecane)", jest: zgody.pelnyDostep,
+                   opis: "Jeden przełącznik na wszystkie foldery: Dokumenty, Biurko, Pobrane, "
+                       + "iCloud Drive, dyski zewnętrzne i sieciowe — wyszukiwanie w menu Start "
+                       + "znajdzie wtedy wszystko. Włącz Vartę na liście, która się otworzy.",
+                   przycisk: "Otwórz ustawienia…") {
+                openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
+            }
+            wiersz("Pliki i foldery (Dokumenty, Biurko, Pobrane)",
+                   jest: zgody.foldery == .jest || zgody.pelnyDostep,
+                   opis: "Wyszukiwanie plików w menu Start i ostatnie pobrane na pasku. "
+                       + "Bez zgody Spotlight nie pokazuje Varcie plików z tych folderów.",
+                   przycisk: zgody.foldery == .brak ? "Otwórz ustawienia…" : "Zapytaj…") {
+                if zgody.foldery == .brak {
+                    openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")
+                } else {
+                    WyszukiwaniePlikow.poprosODostep()
+                }
+            }
+            if zgody.trzebaRestartu {
+                HStack(spacing: 10) {
+                    Image(systemName: "arrow.clockwise.circle.fill").foregroundStyle(Color.accentColor)
+                        .font(.system(size: 16)).frame(width: 22)
+                    Text("Nowa zgoda na pliki zadziała w wyszukiwaniu po ponownym uruchomieniu Varty.")
+                        .font(.system(size: 11.5)).fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 8)
+                    Button("Uruchom Vartę ponownie") { Power.uruchomPonownie() }
+                        .buttonStyle(.borderedProminent)
                 }
             }
         }

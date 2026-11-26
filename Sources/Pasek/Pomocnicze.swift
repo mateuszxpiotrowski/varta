@@ -144,6 +144,16 @@ enum Power {
     static func shutdown() { appleScript("tell application \"loginwindow\" to «event aevtrsdn»") }
     static func logout() { appleScript("tell application \"loginwindow\" to «event aevtrlgo»") }
 
+    /// Zamyka Vartę i uruchamia ją od nowa — po nadaniu zgody, która działa dopiero
+    /// w nowym procesie. Uruchomienie zleca powłoka, która przeżywa zamknięcie Varty.
+    static func uruchomPonownie() {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+
     static func restoreBarsAndQuit() {
         // Bez `didSet` przełącznika: cofamy i od razu kończymy, żeby pasek nie mignął
         // w trybie bez rezerwacji.

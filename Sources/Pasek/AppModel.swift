@@ -44,14 +44,44 @@ final class AppModel: ObservableObject {
         rows.contains { if case .app = $0 { return true } else { return false } }
     }
 
-    // Tryb przeglądania (puste pole szukania): indeks w `allApps`, które jest już
-    // posortowane alfabetycznie, więc odpowiada kolejności na liście A–Z.
-    @Published var browseIndex = -1
+    var hasFileMatches: Bool {
+        rows.contains { if case .plik = $0 { return true } else { return false } }
+    }
+
+    // Tryb przeglądania (puste pole szukania): zaznaczona pozycja — kafelek albo wiersz,
+    // identyfikator jak w widoku („pin-…", „czeste-…", „nowe-…", „az-…").
+    @Published var wybranyWPrzegladaniu: String?
     @Published private(set) var frequentApps: [AppEntry] = []
     @Published private(set) var recentApps: [AppEntry] = []
 
-    var browseSelection: AppEntry? {
-        allApps.indices.contains(browseIndex) ? allApps[browseIndex] : nil
+    /// Gdzie na ekranie są widoczne teraz pozycje — zapisuje widok listy; bez
+    /// @Published, bo zmienia się przy każdym przewinięciu i nie ma czego przerysowywać.
+    var ramkiWPrzegladaniu: [String: CGRect] = [:]
+    var wysokoscListy: CGFloat = 0
+
+    /// Wszystkie pozycje do zaznaczania, w układzie z ekranu.
+    var elementyPrzegladania: [ElementSiatki] {
+        let s = Settings.shared
+        return NawigacjaPrzegladania.uloz([
+            .init(ids: startPins.map { "pin-" + $0.path }, kolumny: s.startColumns),
+            .init(ids: frequentApps.map { "czeste-" + $0.id }, kolumny: 1),
+            .init(ids: recentApps.map { "nowe-" + $0.id }, kolumny: 1),
+        ] + groupedApps.map { .init(ids: $0.apps.map { "az-" + $0.id }, kolumny: s.listColumns) })
+    }
+
+    /// Identyfikator rzędu na liście, w którym stoi pozycja („rzad-" + pierwsza pozycja
+    /// rzędu) — do niego przewija się lista, bo do pozycji w środku rzędu się nie da.
+    func idRzedu(_ id: String) -> String? {
+        let e = elementyPrzegladania
+        guard let w = e.first(where: { $0.id == id })?.wiersz else { return nil }
+        return e.first { $0.wiersz == w }.map { "rzad-" + $0.id }
+    }
+
+    /// Adres aplikacji pod identyfikatorem pozycji.
+    func adresPozycji(_ id: String) -> URL? {
+        if id.hasPrefix("pin-") { return URL(fileURLWithPath: String(id.dropFirst(4))) }
+        let wpis = id.split(separator: "-", maxSplits: 1).last.map(String.init)
+        return allApps.first { $0.id == wpis }?.url
     }
 
     private let pinKey = "taskbarPins"
@@ -111,7 +141,7 @@ final class AppModel: ObservableObject {
             .prefix(4)
             .map { $0 }
 
-        if browseIndex >= apps.count { browseIndex = -1 }
+        if let w = wybranyWPrzegladaniu, adresPozycji(w) == nil { wybranyWPrzegladaniu = nil }
         updateResults()
     }
 
@@ -124,19 +154,7 @@ final class AppModel: ObservableObject {
     private func usageCount(_ e: AppEntry) -> Int { usage[e.bundleID ?? e.url.path] ?? 0 }
 
     private func score(_ q: String, qc: String, tokens: [String], _ e: AppEntry) -> Int {
-        var best = 0
-        for k in e.keys {
-            var s = 0
-            if k.full == q || k.compact == qc { s = 1000 }
-            else if k.full.hasPrefix(q) || k.compact.hasPrefix(qc) { s = 850 }
-            else if k.words.contains(where: { $0.hasPrefix(q) }) { s = 700 }
-            else if tokens.count > 1,
-                    tokens.allSatisfy({ t in k.words.contains { $0.hasPrefix(t) } }) { s = 680 }
-            else if qc.count >= 2 && k.initials.hasPrefix(qc) { s = 600 }
-            else if k.full.contains(q) { s = 450 }
-            else if qc.count >= 3 && isSubsequence(qc, of: k.compact) { s = 200 }
-            best = max(best, s)
-        }
+        var best = e.keys.map { ocenaNazwy(q, qc: qc, tokens: tokens, $0) }.max() ?? 0
         guard best > 0 else { return 0 }
         best += min(usageCount(e) * 4, 150)                     // często używane wyżej
         if let d = e.lastUsed {
@@ -167,46 +185,90 @@ final class AppModel: ObservableObject {
                 : a.app.name.localizedStandardCompare(b.app.name) == .orderedAscending
         }
 
-        var out: [StartRow] = []
-        // Rachunek na górze: kto wpisuje „12*7", ten nie szuka aplikacji.
-        if let wynik = Calc.evaluate(raw) { out.append(.calc(expression: raw, result: wynik)) }
-        out += scored.prefix(40).map { StartRow.app($0.app) }
-        out += SettingsPane.matching(q, qc: qc).prefix(4).map(StartRow.pane)
-        out.append(.web(raw))
-        rows = out
-        selectedIndex = 0
+        czesci = Czesci(
+            // Rachunek na górze: kto wpisuje „12*7", ten nie szuka aplikacji.
+            rachunek: Calc.evaluate(raw).map { .calc(expression: raw, result: $0) },
+            aplikacje: scored.prefix(40).map { StartRow.app($0.app) },
+            panele: SettingsPane.matching(q, qc: qc).prefix(4).map(StartRow.pane),
+            web: .web(raw))
+        // Pliki z poprzedniej litery, które dalej pasują — lista nie mruga, zanim
+        // przyjdą nowe.
+        let slowa = WyszukiwaniePlikow.slowa(raw)
+        pliki = pliki.filter { WyszukiwaniePlikow.pasuje($0, slowa) }
+        zlozWiersze(zachowajZaznaczenie: false)
+
+        guard Settings.shared.szukajPlikow else { pliki = []; return }
+        WyszukiwaniePlikow.shared.szukaj(raw) { [weak self] znalezione in
+            guard let self, self.query.trimmingCharacters(in: .whitespaces) == raw else { return }
+            self.pliki = znalezione
+            self.zlozWiersze(zachowajZaznaczenie: true)
+        }
     }
 
-    /// Strzałki działają w obu trybach: po wynikach szukania albo po liście A–Z.
+    private struct Czesci {
+        var rachunek: StartRow?
+        var aplikacje: [StartRow]
+        var panele: [StartRow]
+        var web: StartRow
+    }
+    private var czesci: Czesci?
+    /// Pliki i foldery dla bieżącego zapytania — przychodzą z opóźnieniem.
+    private(set) var pliki: [PlikWynik] = []
+
+    /// Kolejność wyników: rachunek, aplikacje, pliki i foldery (najpierw ostatnio
+    /// otwierane), panele ustawień, internet. Przy plikach aplikacji jest mniej, żeby
+    /// pliki nie lądowały pod czterdziestoma luźno pasującymi aplikacjami.
+    private func zlozWiersze(zachowajZaznaczenie: Bool) {
+        guard let c = czesci else { return }
+        let poprzednie = zachowajZaznaczenie && rows.indices.contains(selectedIndex) && selectedIndex > 0
+            ? rows[selectedIndex].id : nil
+        var out: [StartRow] = []
+        if let r = c.rachunek { out.append(r) }
+        out += c.aplikacje.prefix(pliki.isEmpty ? 40 : 8)
+        out += pliki.map(StartRow.plik)
+        out += c.panele
+        if case .web(let tekst) = c.web { out.append(.wZawartosci(tekst)) }
+        out.append(c.web)
+        rows = out
+        // Zaznaczenie, które użytkownik przesunął strzałkami, zostaje na tym samym wierszu.
+        selectedIndex = poprzednie.flatMap { id in out.firstIndex { $0.id == id } } ?? 0
+    }
+
+    /// ↑/↓ (`delta` ±1): po wynikach szukania albo — przy pustym polu — po kafelkach
+    /// i listach menu Start, wiersz po wierszu.
     func moveSelection(_ delta: Int) {
         guard !query.isEmpty else {
-            guard !allApps.isEmpty else { return }
-            // Bez zaznaczenia krok nie ma od czego liczyć – idziemy na pierwszy wiersz.
-            if browseIndex < 0 {
-                browseIndex = 0
-                return
-            }
-            browseIndex = min(max(browseIndex + delta, 0), allApps.count - 1)
+            przesunWPrzegladaniu { e, id in NawigacjaPrzegladania.pion(e, od: id, krok: delta) }
             return
         }
         selectedIndex = min(max(selectedIndex + delta, 0), max(rows.count - 1, 0))
     }
 
-    /// Strzałki w lewo/prawo mają sens tylko na wielokolumnowej liście A–Z. Gdy w polu
-    /// jest tekst, należą do kursora — stąd informacja, czy zdarzenie zostało zużyte.
+    /// ←/→ przy pustym polu chodzą po pozycjach (kafelki obok siebie, kolumny listy).
+    /// Gdy w polu jest tekst, należą do kursora — stąd informacja, czy zdarzenie zużyte.
     @discardableResult
     func moveSelectionHorizontally(_ delta: Int) -> Bool {
-        guard query.isEmpty, Settings.shared.listColumns > 1 else { return false }
-        moveSelection(delta)
+        guard query.isEmpty else { return false }
+        przesunWPrzegladaniu { e, id in NawigacjaPrzegladania.poziom(e, od: id, krok: delta) }
         return true
     }
 
-    /// ↓ przeskakuje cały rząd, więc krok zależy od liczby kolumn.
-    var browseStep: Int { query.isEmpty ? Settings.shared.listColumns : 1 }
+    /// Bez zaznaczenia pierwsze naciśnięcie zaznacza najwyższą widoczną pozycję —
+    /// a nie pierwszą literę listy A–Z, która mogła być daleko w dół lub w górę.
+    private func przesunWPrzegladaniu(_ krok: ([ElementSiatki], String) -> String?) {
+        let e = elementyPrzegladania
+        guard !e.isEmpty else { return }
+        if let w = wybranyWPrzegladaniu, e.contains(where: { $0.id == w }) {
+            wybranyWPrzegladaniu = krok(e, w) ?? w
+        } else {
+            wybranyWPrzegladaniu = NawigacjaPrzegladania.najwyzejWidoczny(
+                e, ramki: ramkiWPrzegladaniu, wysokoscWidoku: wysokoscListy)
+        }
+    }
 
     func launchSelected() {
         guard !query.trimmingCharacters(in: .whitespaces).isEmpty else {
-            if let e = browseSelection { open(e.url); StartMenu.shared.hide() }
+            if let w = wybranyWPrzegladaniu, let u = adresPozycji(w) { open(u); StartMenu.shared.hide() }
             return
         }
         guard rows.indices.contains(selectedIndex) else { return }
@@ -225,6 +287,13 @@ final class AppModel: ObservableObject {
         case .pane(let p):
             openSettings(p.pane)
             StartMenu.shared.hide()
+        case .plik(let p):
+            NSWorkspace.shared.open(p.url)
+            WyszukiwaniePlikow.shared.otwarto(p)
+            StartMenu.shared.hide()
+        case .wZawartosci(let tekst):
+            StartMenu.shared.hide()
+            OknoWyszukiwania.shared.pokaz(tekst: tekst)
         case .web:
             webSearch()
         }
@@ -239,7 +308,7 @@ final class AppModel: ObservableObject {
     func resetStart() {
         query = ""
         selectedIndex = 0
-        browseIndex = -1
+        wybranyWPrzegladaniu = nil
         startToken += 1
     }
 

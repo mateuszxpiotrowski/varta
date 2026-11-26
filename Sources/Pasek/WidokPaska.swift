@@ -40,37 +40,6 @@ struct HoverBox<Content: View>: View {
     }
 }
 
-/// Kosz: klik otwiera, upuszczenie pliku wyrzuca, menu kontekstowe opróżnia.
-/// Otwieranie i opróżnianie idzie przez Findera, bo Kosz to jego widok, nie zwykły folder.
-struct KoszButton: View {
-    var height: CGFloat
-    @State private var cel = false
-
-    var body: some View {
-        BarIconButton(systemName: cel ? "trash.fill" : "trash", help: "Kosz", height: height) {
-            Power.appleScript("tell application \"Finder\"\nopen trash\nactivate\nend tell")
-        }
-        .onDrop(of: [.fileURL], isTargeted: $cel) { providers in
-            for p in providers where p.canLoadObject(ofClass: URL.self) {
-                _ = p.loadObject(ofClass: URL.self) { url, _ in
-                    guard let url, url.isFileURL else { return }
-                    try? FileManager.default.trashItem(at: url, resultingItemURL: nil)
-                }
-            }
-            return true
-        }
-        .contextMenu {
-            Button("Otwórz Kosz") {
-                Power.appleScript("tell application \"Finder\"\nopen trash\nactivate\nend tell")
-            }
-            // Finder sam pyta o potwierdzenie, zgodnie z ustawieniem użytkownika.
-            Button("Opróżnij Kosz…") {
-                Power.appleScript("tell application \"Finder\"\nactivate\nempty trash\nend tell")
-            }
-        }
-    }
-}
-
 struct BarIconButton: View {
     let systemName: String
     let help: String
@@ -267,11 +236,31 @@ final class PeekModel: ObservableObject {
         zrobMiniatury(swieze)
     }
 
+    /// Ostatnie miniatury wszystkich okien, także z poprzednich podglądów. Okno, które
+    /// przeszło na inne biurko albo do Docka, od razu ma co pokazać, zanim przyjdzie
+    /// świeży zrzut. Kilkadziesiąt małych obrazków — pamięć bez znaczenia.
+    private static var pamiec: [CGWindowID: NSImage] = [:]
+
     private func zrobMiniatury(_ okna: [WindowInfo]) {
         guard canCapture else { return }
-        let ids = okna.filter { !$0.minimized }.map(\.id)
-        guard !ids.isEmpty else { return }
-        capture(ids)
+        let znane = okna.compactMap { o in Self.pamiec[o.id].map { (o.id, $0) } }
+        if !znane.isEmpty { merge(Dictionary(znane) { a, _ in a }) }
+        // Okna na ekranie — ScreenCaptureKit. Okna z innych biurek (pełny ekran)
+        // i zminimalizowane — prosto z serwera okien: ScreenCaptureKit oddaje dla
+        // nich pusty obraz albo nic, stąd czarne albo puste kafelki.
+        let widoczne = okna.filter(\.naEkranie).map(\.id)
+        let pozostale = okna.filter { !$0.naEkranie }.map(\.id)
+        if !widoczne.isEmpty { capture(widoczne) }
+        if !pozostale.isEmpty {
+            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+                var out: [CGWindowID: NSImage] = [:]
+                for id in pozostale {
+                    guard let cg = PrywatneAPI.zrzutOkna(id) else { continue }
+                    out[id] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
+                }
+                DispatchQueue.main.async { self?.merge(out) }
+            }
+        }
     }
 
     private func capture(_ ids: [CGWindowID]) {
@@ -298,6 +287,12 @@ final class PeekModel: ObservableObject {
     private func merge(_ fresh: [CGWindowID: NSImage]) {
         guard !fresh.isEmpty else { return }
         shots.merge(fresh) { _, nowy in nowy }
+        Self.pamiec.merge(fresh) { _, nowy in nowy }
+        if Self.pamiec.count > 80 {
+            // Zostają okna, które jeszcze istnieją.
+            let zywe = Set(AppModel.shared.okna.values.flatMap { $0.map(\.id) })
+            Self.pamiec = Self.pamiec.filter { zywe.contains($0.key) }
+        }
     }
 
     @available(macOS 14.0, *)
@@ -412,9 +407,8 @@ final class WindowPeek {
         // Jak w Windows: podgląd także dla jednego okna — ale tylko z miniaturą. Bez niej
         // kafelek z samą ikoną i tytułem nie mówi nic ponad to, co widać na przycisku.
         let zMiniatura = Settings.shared.windowThumbs && CGPreflightScreenCaptureAccess()
-        // Okno zminimalizowane nie ma powierzchni, więc i miniatury.
-        guard okna.count > 1 || (okna.count == 1 && zMiniatura && !okna[0].minimized)
-        else { hide(); return }
+        guard okna.count > 1 || (okna.count == 1 && zMiniatura) else { hide(); return }
+        dziennikPaska.notice("podgląd pid \(pid): \(okna.count) okien, pełny ekran \(okna.filter(\.pelnyEkran).count), na ekranie \(okna.filter(\.naEkranie).count), zminimalizowane \(okna.filter(\.minimized).count), bez elementu AX \(okna.filter { $0.element == nil }.count)")
 
         ekran = ekranPodKursorem
         let rect = Self.ramka(dla: okna.count, srodek: x, ekran: ekran)
@@ -662,6 +656,12 @@ struct KartaOkna: View {
                         Image(systemName: "arrow.down.right.and.arrow.up.left")
                             .font(.system(size: 8))
                             .foregroundStyle(.secondary)
+                            .help("Zminimalizowane")
+                    } else if okno.pelnyEkran {
+                        Image(systemName: "arrow.up.left.and.arrow.down.right")
+                            .font(.system(size: 8, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                            .help("Pełny ekran")
                     }
                     Text(okno.title)
                         .font(.system(size: 10.5))
@@ -682,7 +682,7 @@ struct KartaOkna: View {
 
     @ViewBuilder
     private var miniatura: some View {
-        if let shot = model.shots[okno.id], !okno.minimized {
+        if let shot = model.shots[okno.id] {
             // Wypełnia cały kafelek kosztem przycięcia: okna mają różne proporcje, a przy
             // dopasowaniu „w całości" wąskie zostawały z pustymi pasami po bokach.
             // Kotwica u góry, bo tam jest tytuł i pasek narzędzi — po nich poznaje się okno.
@@ -691,10 +691,11 @@ struct KartaOkna: View {
                 .interpolation(.medium)
                 .aspectRatio(contentMode: .fill)
                 .frame(width: szerokosc, height: WindowPeek.thumbHeight, alignment: .top)
+                .opacity(okno.minimized ? 0.55 : 1)
         } else {
             ZStack {
                 RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06))
-                // Zminimalizowane okno nie ma czego pokazać – nie ma powierzchni.
+                // Jeszcze bez zrzutu (albo bez zgody) — ikona, przygaszona dla zminimalizowanego.
                 AppIcon(image: model.icon, size: 32).opacity(okno.minimized ? 0.45 : 1)
             }
         }

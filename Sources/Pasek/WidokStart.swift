@@ -10,6 +10,7 @@ import CoreAudio
 import Combine
 import UniformTypeIdentifiers
 import ScreenCaptureKit
+import OpenDirectory
 
 // MARK: - Widok menu Start
 
@@ -25,9 +26,101 @@ struct PinMenuItems: View {
     }
 }
 
+/// Przewija listę menu Start tak, żeby zaznaczona pozycja była widoczna — o tyle,
+/// o ile wystaje poza krawędź, jak w każdej liście macOS.
+final class PrzewijanieListy {
+    /// Niewidoczny widok AppKitu w treści listy — z niego szukamy jej NSScrollView.
+    weak var kotwica: NSView?
+    private weak var znaleziony: NSScrollView?
+    private var poprzedniWiersz: Int?
+
+    /// NSScrollView listy, szukany dopiero przy pierwszym przewinięciu — wcześniej
+    /// kotwica nie musi jeszcze być w oknie.
+    ///
+    /// `enclosingScrollView` bywa pusty: SwiftUI (SDK 26) nie wkłada widoków AppKitu
+    /// z treści ScrollView do hierarchii jego NSScrollView. Wtedy szukamy NSScrollView
+    /// w oknie po położeniu — tego, który leży pod środkiem listy (pasek liter jest obok).
+    private var widok: NSScrollView? {
+        if let z = znaleziony, z.window != nil { return z }
+        guard let v = kotwica else { return nil }
+        if let s = v.enclosingScrollView { znaleziony = s; return s }
+        guard let korzen = v.window?.contentView else { return nil }
+        let srodek = v.convert(v.bounds, to: nil).midX
+        func wszystkie(_ x: NSView) -> [NSScrollView] {
+            ((x as? NSScrollView).map { [$0] } ?? []) + x.subviews.flatMap(wszystkie)
+        }
+        znaleziony = wszystkie(korzen).filter { s in
+            let f = s.convert(s.bounds, to: nil)
+            return f.minX <= srodek && srodek <= f.maxX
+        }.max { $0.frame.width < $1.frame.width }
+        return znaleziony
+    }
+    private static let margines: CGFloat = 6
+    /// Gdy pozycji jeszcze nie ma na ekranie (lista leniwa) — o wysokość wiersza.
+    private static let wysokoscWiersza: CGFloat = 42
+
+    /// `ramka` — położenie pozycji względem góry widocznej części listy (z preferencji).
+    func pokaz(_ ramka: CGRect?, wysokosc: CGFloat, wiersz: Int?) {
+        defer { poprzedniWiersz = wiersz }
+        guard let s = widok else { return }
+        let clip = s.contentView
+        var y = clip.bounds.origin.y
+        if let r = ramka, wysokosc > 0 {
+            if r.maxY > wysokosc - Self.margines {
+                y += r.maxY - wysokosc + Self.margines
+            } else if r.minY < Self.margines {
+                y += r.minY - Self.margines
+            } else {
+                return                                   // widać całą — nic nie ruszamy
+            }
+        } else if let w = wiersz, let p = poprzedniWiersz, w != p {
+            y += (w > p ? 1 : -1) * Self.wysokoscWiersza
+        } else {
+            return
+        }
+        let najdalej = max(0, (s.documentView?.frame.height ?? 0) - clip.bounds.height)
+        clip.scroll(to: NSPoint(x: clip.bounds.origin.x, y: min(max(0, y), najdalej)))
+        s.reflectScrolledClipView(clip)
+    }
+}
+
+/// Niewidoczny widok w treści listy — kotwica do znalezienia jej NSScrollView.
+struct UchwytPrzewijania: NSViewRepresentable {
+    let przewijanie: PrzewijanieListy
+
+    func makeNSView(context: Context) -> NSView {
+        let v = NSView()
+        przewijanie.kotwica = v
+        return v
+    }
+
+    func updateNSView(_ v: NSView, context: Context) { przewijanie.kotwica = v }
+}
+
+/// Zgłasza położenie pozycji listy menu Start względem jej widocznego obszaru.
+struct PozycjaNaLiscie: View {
+    static let przestrzen = "listaMenuStart"
+    let id: String
+
+    var body: some View {
+        GeometryReader { g in
+            Color.clear.preference(key: PozycjeNaLiscie.self,
+                                   value: [id: g.frame(in: .named(Self.przestrzen))])
+        }
+    }
+}
+
+struct PozycjeNaLiscie: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, nowy in nowy }
+    }
+}
+
 struct StartTile: View {
     let url: URL
     @ObservedObject var model: AppModel
+    var highlighted = false
     @State private var celDropu = false
 
     private var label: String { model.displayName(url) }
@@ -45,6 +138,8 @@ struct StartTile: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 4)
         }
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .fill(highlighted ? Color.accentColor.opacity(0.22) : .clear))
         .onTapGesture { model.open(url); StartMenu.shared.hide() }
         .overlay(alignment: .leading) { DropLine(active: celDropu) }
         .onDrag {
@@ -121,6 +216,123 @@ struct SymbolRow: View {
     }
 }
 
+/// Zdjęcie konta macOS — to samo co na ekranie logowania i w Ustawieniach systemowych.
+/// Bez zdjęcia (albo zanim się wczyta) — szara sylwetka.
+struct AwatarKonta: View {
+    var rozmiar: CGFloat
+    @ObservedObject private var konto = KontoUzytkownika.shared
+
+    var body: some View {
+        Group {
+            if let z = konto.zdjecie {
+                Image(nsImage: z)
+                    .resizable()
+                    .interpolation(.high)
+                    .aspectRatio(contentMode: .fill)
+                    .frame(width: rozmiar, height: rozmiar)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(Color.primary.opacity(0.15), lineWidth: 0.5))
+            } else {
+                Image(systemName: "person.crop.circle.fill")
+                    .font(.system(size: rozmiar - 4))
+                    .foregroundStyle(.secondary)
+                    .frame(width: rozmiar, height: rozmiar)
+            }
+        }
+        .onAppear { konto.wczytaj() }
+    }
+}
+
+/// Zdjęcie konta czytane z katalogu użytkowników (atrybut JPEGPhoto, a gdy go nie ma —
+/// obrazek z biblioteki macOS wskazany w atrybucie Picture). Nie wymaga żadnej zgody.
+/// Zmniejszane od razu: oryginał ma ok. 1500×1500 px, a pokazujemy 28 pt.
+final class KontoUzytkownika: ObservableObject {
+    static let shared = KontoUzytkownika()
+    @Published private(set) var zdjecie: NSImage?
+    private var wczytane: Date?
+
+    /// Raz na kilka minut — zdjęcie zmienia się rzadko, ale może w trakcie działania Varty.
+    func wczytaj() {
+        if let w = wczytane, Date().timeIntervalSince(w) < 300 { return }
+        wczytane = Date()
+        DispatchQueue.global(qos: .utility).async {
+            let obraz = Self.odczytaj().map { Self.pomniejsz($0, do: 96) }
+            DispatchQueue.main.async { self.zdjecie = obraz }
+        }
+    }
+
+    private static func odczytaj() -> NSImage? {
+        guard let wezel = try? ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeLocalNodes)),
+              let rekord = try? wezel.record(withRecordType: kODRecordTypeUsers, name: NSUserName(),
+                                             attributes: [kODAttributeTypeJPEGPhoto, kODAttributeTypePicture])
+        else { return nil }
+        if let dane = (try? rekord.values(forAttribute: kODAttributeTypeJPEGPhoto))?.first as? Data,
+           let obraz = NSImage(data: dane) {
+            return obraz
+        }
+        if let sciezka = (try? rekord.values(forAttribute: kODAttributeTypePicture))?.first as? String {
+            return NSImage(contentsOfFile: sciezka)
+        }
+        return nil
+    }
+
+    private static func pomniejsz(_ obraz: NSImage, do bok: CGFloat) -> NSImage {
+        let rozmiar = NSSize(width: bok, height: bok)
+        let nowy = NSImage(size: rozmiar)
+        nowy.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        obraz.draw(in: NSRect(origin: .zero, size: rozmiar), from: .zero, operation: .copy, fraction: 1)
+        nowy.unlockFocus()
+        return nowy
+    }
+}
+
+/// Plik albo folder: nazwa, folder nadrzędny i kiedy ostatnio otwarty.
+struct PlikRow: View {
+    let plik: PlikWynik
+    var highlighted = false
+    let action: () -> Void
+
+    private static let czas: RelativeDateTimeFormatter = {
+        let f = RelativeDateTimeFormatter()
+        f.locale = Locale(identifier: "pl_PL")
+        f.unitsStyle = .full
+        return f
+    }()
+
+    private var opis: String {
+        let dom = FileManager.default.homeDirectoryForCurrentUser.path
+        var gdzie = plik.url.deletingLastPathComponent().path
+        if gdzie.hasPrefix(dom) { gdzie = "~" + gdzie.dropFirst(dom.count) }
+        guard let d = plik.ostatnio else { return gdzie }
+        return gdzie + " · otwarte " + Self.czas.localizedString(for: d, relativeTo: Date())
+    }
+
+    var body: some View {
+        RowShell(highlighted: highlighted, action: action) {
+            Image(nsImage: WyszukiwaniePlikow.shared.ikona(plik))
+                .resizable()
+                .frame(width: 28, height: 28)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(plik.nazwa).font(.system(size: 13)).lineLimit(1).truncationMode(.middle)
+                Text(opis).font(.system(size: 10.5)).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.head)
+            }
+        }
+        .contextMenu {
+            Button("Otwórz", action: action)
+            Button("Pokaż w Finderze") {
+                NSWorkspace.shared.activateFileViewerSelecting([plik.url])
+                StartMenu.shared.hide()
+            }
+            Button("Kopiuj ścieżkę") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(plik.url.path, forType: .string)
+            }
+        }
+    }
+}
+
 struct AppRow: View {
     let entry: AppEntry
     @ObservedObject var model: AppModel
@@ -151,15 +363,6 @@ struct StartMenuView: View {
     private static let radius: CGFloat = 12
     private static let fieldRadius: CGFloat = 19
 
-    // Liczone przy każdym odrysowaniu, a nie raz przy tworzeniu widoku: korzeń widoku
-    // powstaje jeden raz na uruchomienie, więc stała nie zauważyłaby zmiany ustawień.
-    private var tileColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 4), count: settings.startColumns)
-    }
-    private var azColumns: [GridItem] {
-        Array(repeating: GridItem(.flexible(), spacing: 4), count: settings.listColumns)
-    }
-
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             searchField
@@ -186,11 +389,26 @@ struct StartMenuView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-            TextField("Szukaj aplikacji (po polsku lub angielsku)", text: $model.query)
+            TextField(Settings.shared.szukajPlikow ? "Szukaj aplikacji, plików i folderów"
+                                                   : "Szukaj aplikacji (po polsku lub angielsku)",
+                      text: $model.query)
                 .textFieldStyle(.plain)
                 .font(.system(size: 14))
                 .focused($focused)
                 .onSubmit { model.launchSelected() }
+            Button {
+                let tekst = model.query
+                StartMenu.shared.hide()
+                OknoWyszukiwania.shared.pokaz(tekst: tekst)
+            } label: {
+                Image(systemName: "doc.text.magnifyingglass")
+                    .font(.system(size: 14))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .help("Wyszukiwanie zaawansowane — w treści plików, jak grep")
         }
         .padding(.horizontal, 14)
         .frame(height: 38)
@@ -205,21 +423,17 @@ struct StartMenuView: View {
 
     // Po otwarciu: przypięte kafelki + pionowa lista wszystkich aplikacji z paskiem A–Z
     private var browse: some View {
-        ScrollViewReader { proxy in
-            HStack(alignment: .top, spacing: 8) {
-                letterStrip(proxy)
-                appList
-            }
-            // Strzałki ↑/↓ przesuwają zaznaczenie – lista musi za nim nadążyć.
-            .onChange(of: model.browseIndex) { _ in
-                guard let e = model.browseSelection else { return }
-                proxy.scrollTo(Self.rowID(e))
-            }
+        HStack(alignment: .top, spacing: 8) {
+            letterStrip
+            appList
         }
     }
 
+    /// Dokąd przewinąć listę po kliknięciu litery na pasku po lewej.
+    @State private var litera: String?
+
     /// Pionowy indeks liter po lewej – klik skacze do sekcji, jak w menu Start.
-    private func letterStrip(_ proxy: ScrollViewProxy) -> some View {
+    private var letterStrip: some View {
         // Własne przewijanie jest konieczne: jako sztywny słupek 27 liter pasek
         // rozpychał menu w pionie i wypychał pole szukania oraz stopkę poza okno.
         ScrollView(.vertical, showsIndicators: false) {
@@ -231,11 +445,7 @@ struct StartMenuView: View {
                             .foregroundStyle(.secondary)
                             .frame(width: 17, height: 16)
                     }
-                    .onTapGesture {
-                        withAnimation(.easeOut(duration: 0.15)) {
-                            proxy.scrollTo(Self.sectionID(group.id), anchor: .top)
-                        }
-                    }
+                    .onTapGesture { litera = group.id }
                 }
             }
             .padding(.top, 2)
@@ -243,15 +453,51 @@ struct StartMenuView: View {
         .frame(width: 17)
     }
 
+    /// Przewijanie za zaznaczeniem robimy sami, na NSScrollView listy: `scrollTo`
+    /// z SwiftUI w tym widoku nic nie robił (sprawdzone na wyrenderowanym menu —
+    /// przesunięcie 0 przy 40 naciśnięciach ↓, z każdym wariantem identyfikatorów).
+    @State private var przewijanie = PrzewijanieListy()
+
     private var appList: some View {
+        ScrollViewReader { proxy in
+            lista
+                // Strzałki przesuwają zaznaczenie – lista musi za nim nadążyć.
+                .onChange(of: model.wybranyWPrzegladaniu) { id in
+                    guard let id else { return }
+                    przewijanie.pokaz(model.ramkiWPrzegladaniu[id], wysokosc: model.wysokoscListy,
+                                      wiersz: model.elementyPrzegladania.first { $0.id == id }?.wiersz)
+                }
+                .onChange(of: litera) { l in
+                    guard let l else { return }
+                    withAnimation(.easeOut(duration: 0.15)) { proxy.scrollTo(Self.sectionID(l), anchor: .top) }
+                    litera = nil
+                }
+        }
+    }
+
+    private var lista: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 2) {
+            // Zwykły VStack, nie leniwy: kilkadziesiąt–kilkaset wierszy to dla SwiftUI nic,
+            // a dzięki temu znamy położenie KAŻDEJ pozycji i przewijanie za strzałkami jest
+            // dokładne. W leniwym stosie wiersze poza ekranem nie istniały, więc przewijanie
+            // do nich szło „na oko" i zaznaczenie uciekało pod dolną krawędź.
+            VStack(alignment: .leading, spacing: 2) {
                 if !model.startPins.isEmpty {
                     listHeader("Przypięte")
-                    LazyVGrid(columns: tileColumns, spacing: 2) {
-                        ForEach(model.startPins, id: \.self) { url in
-                            StartTile(url: url, model: model)
+                    // Rzędy jako zwykłe wiersze listy, nie LazyVGrid: przewijanie do pozycji
+                    // w siatce zagnieżdżonej w liście w SwiftUI nie działa (sprawdzone) —
+                    // zaznaczenie strzałkami uciekało poza ekran, a lista stała w miejscu.
+                    ForEach(Self.rzedy(model.startPins, settings.startColumns), id: \.self) { rzad in
+                        HStack(spacing: 4) {
+                            ForEach(rzad, id: \.self) { url in
+                                let id = "pin-" + url.path
+                                StartTile(url: url, model: model, highlighted: model.wybranyWPrzegladaniu == id)
+                                    .frame(maxWidth: .infinity)
+                                    .background(PozycjaNaLiscie(id: id))
+                            }
+                            Self.wypelnienie(settings.startColumns - rzad.count)
                         }
+                        .id("rzad-pin-" + rzad[0].path)
                     }
                     Divider().padding(.vertical, 6)
                 }
@@ -259,18 +505,24 @@ struct StartMenuView: View {
                 // litery, bo tylko one mówią, gdzie jesteś na liście A–Z.
                 if !model.frequentApps.isEmpty {
                     listHeader("Najczęściej używane")
-                    ForEach(model.frequentApps) { entry in shortcutRow(entry) }
+                    ForEach(model.frequentApps) { entry in shortcutRow(entry, "czeste-") }
                 }
                 if !model.recentApps.isEmpty {
                     listHeader("Ostatnio dodane")
-                    ForEach(model.recentApps) { entry in shortcutRow(entry) }
+                    ForEach(model.recentApps) { entry in shortcutRow(entry, "nowe-") }
                 }
                 listHeader("Wszystkie aplikacje", count: model.allApps.count)
                 ForEach(model.groupedApps) { group in
                     Section {
-                        // Siatka także przy jednej kolumnie – jeden układ zamiast dwóch gałęzi.
-                        LazyVGrid(columns: azColumns, alignment: .leading, spacing: 2) {
-                            ForEach(group.apps) { entry in listRow(entry) }
+                        // Rzędy także przy jednej kolumnie – jeden układ zamiast dwóch gałęzi.
+                        ForEach(Self.rzedy(group.apps, settings.listColumns), id: \.first!.id) { rzad in
+                            HStack(spacing: 4) {
+                                ForEach(rzad) { entry in
+                                    listRow(entry).frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                                Self.wypelnienie(settings.listColumns - rzad.count)
+                            }
+                            .id("rzad-az-" + rzad[0].id)
                         }
                     } header: {
                         letterHeader(group.id)
@@ -279,20 +531,47 @@ struct StartMenuView: View {
                 }
             }
             .padding(.trailing, 4)
+            .background(UchwytPrzewijania(przewijanie: przewijanie))
+        }
+        // Położenia pozycji względem widocznego obszaru — z nich pierwsze naciśnięcie
+        // strzałki wybiera najwyższą widoczną pozycję.
+        .coordinateSpace(name: PozycjaNaLiscie.przestrzen)
+        .background(GeometryReader { g in
+            Color.clear.onAppear { model.wysokoscListy = g.size.height }
+                .onChange(of: g.size.height) { model.wysokoscListy = $0 }
+        })
+        .onPreferenceChange(PozycjeNaLiscie.self) { model.ramkiWPrzegladaniu = $0 }
+    }
+
+    /// Wiersz listy A–Z: bierze udział w zaznaczaniu strzałkami (przewija się jego rząd).
+    private func listRow(_ entry: AppEntry) -> some View {
+        let id = Self.rowID(entry)
+        return AppRow(entry: entry, model: model, highlighted: model.wybranyWPrzegladaniu == id)
+            .background(PozycjaNaLiscie(id: id))
+    }
+
+    /// Dzieli pozycje na rzędy po `kolumny`.
+    private static func rzedy<T>(_ pozycje: [T], _ kolumny: Int) -> [[T]] {
+        let k = max(1, kolumny)
+        return stride(from: 0, to: pozycje.count, by: k).map { Array(pozycje[$0..<min($0 + k, pozycje.count)]) }
+    }
+
+    /// Puste miejsca w niepełnym ostatnim rzędzie — kolumny zostają tej samej szerokości.
+    @ViewBuilder
+    private static func wypelnienie(_ ile: Int) -> some View {
+        if ile > 0 {
+            ForEach(0..<ile, id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
         }
     }
 
-    /// Wiersz listy A–Z: bierze udział w zaznaczaniu strzałkami i w przewijaniu.
-    private func listRow(_ entry: AppEntry) -> some View {
-        AppRow(entry: entry, model: model,
-               highlighted: entry.id == model.browseSelection?.id)
-            .id(Self.rowID(entry))
-    }
-
     /// Wiersz w sekcjach u góry. Ten sam program jest też niżej na liście A–Z, więc
-    /// nie może dublować ani identyfikatora przewijania, ani podświetlenia.
-    private func shortcutRow(_ entry: AppEntry) -> some View {
-        AppRow(entry: entry, model: model)
+    /// ma własny identyfikator (z przedrostkiem sekcji) — inaczej dublowałby i miejsce
+    /// przewijania, i podświetlenie.
+    private func shortcutRow(_ entry: AppEntry, _ przedrostek: String) -> some View {
+        let id = przedrostek + entry.id
+        return AppRow(entry: entry, model: model, highlighted: model.wybranyWPrzegladaniu == id)
+            .id("rzad-" + id)
+            .background(PozycjaNaLiscie(id: id))
     }
 
     private static func rowID(_ entry: AppEntry) -> String { "az-" + entry.id }
@@ -325,11 +604,19 @@ struct StartMenuView: View {
 
     private var searchResults: some View {
         VStack(alignment: .leading, spacing: 8) {
-            sectionTitle(model.hasAppMatches ? "Najlepsze dopasowania" : "Brak pasujących aplikacji")
+            sectionTitle(model.hasAppMatches || model.hasFileMatches ? "Najlepsze dopasowania" : "Brak dopasowań")
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(model.rows.enumerated()), id: \.element.id) { idx, row in
+                            if case .plik = row, idx == model.rows.firstIndex(where: {
+                                if case .plik = $0 { return true } else { return false }
+                            }) {
+                                Text("Pliki i foldery — najpierw ostatnio otwierane")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.top, 8).padding(.leading, 8)
+                            }
                             resultRow(row, selected: idx == model.selectedIndex)
                                 .id(row.id)
                         }
@@ -357,6 +644,12 @@ struct StartMenuView: View {
             SymbolRow(symbol: pane.symbol, title: pane.title,
                       subtitle: "Ustawienia systemowe",
                       highlighted: selected) { model.activate(row) }
+        case .plik(let p):
+            PlikRow(plik: p, highlighted: selected) { model.activate(row) }
+        case .wZawartosci(let q):
+            SymbolRow(symbol: "doc.text.magnifyingglass", title: "Szukaj w zawartości plików: „\(q)”",
+                      subtitle: "Wyszukiwanie zaawansowane — w treści, jak grep",
+                      highlighted: selected) { model.activate(row) }
         case .web(let q):
             SymbolRow(symbol: "globe", title: "Szukaj w internecie: „\(q)”",
                       highlighted: selected) { model.activate(row) }
@@ -365,12 +658,19 @@ struct StartMenuView: View {
 
     private var footer: some View {
         HStack {
-            HStack(spacing: 8) {
-                Image(systemName: "person.crop.circle.fill")
-                    .font(.system(size: 24))
-                    .foregroundStyle(.secondary)
-                Text(NSFullUserName()).font(.system(size: 13))
+            HoverBox {
+                HStack(spacing: 8) {
+                    AwatarKonta(rozmiar: 28)
+                    Text(NSFullUserName()).font(.system(size: 13))
+                }
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
             }
+            .onTapGesture {
+                StartMenu.shared.hide()
+                openSettings("com.apple.Users-Groups-Settings.extension")
+            }
+            .help("Użytkownicy i grupy")
             Spacer()
             BarIconButton(systemName: "gearshape", help: "Ustawienia Varty") {
                 StartMenu.shared.hide()

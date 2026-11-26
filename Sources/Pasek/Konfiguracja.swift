@@ -34,6 +34,12 @@ final class Settings: ObservableObject {
     @Published var showTrash: Bool         { didSet { write() } }
     @Published var showDownloads: Bool     { didSet { write() } }
     @Published var showPower: Bool         { didSet { write() } }
+    /// ⌘Spacja (i ⌥⌘Spacja) otwiera wyszukiwanie Varty zamiast Spotlight.
+    @Published var zamiastSpotlight: Bool  { didSet { write() } }
+    /// Klawisz Spotlight (F4 z lupą) otwiera wyszukiwanie Varty.
+    @Published var klawiszSpotlight: Bool  { didSet { write() } }
+    /// Wyszukiwanie w menu Start obejmuje pliki i foldery (najpierw ostatnio otwierane).
+    @Published var szukajPlikow: Bool      { didSet { write() } }
     @Published var allScreens: Bool        { didSet { write() } }
     @Published var hotKey: HotKeyChoice    { didSet { write(); onHotKeyChange?() } }
 
@@ -56,6 +62,9 @@ final class Settings: ObservableObject {
         showTrash = d.object(forKey: "showTrash") as? Bool ?? true
         showDownloads = d.object(forKey: "showDownloads") as? Bool ?? true
         showPower = d.object(forKey: "showPower") as? Bool ?? true
+        zamiastSpotlight = d.object(forKey: "zamiastSpotlight") as? Bool ?? true
+        klawiszSpotlight = d.object(forKey: "klawiszSpotlight") as? Bool ?? true
+        szukajPlikow = d.object(forKey: "szukajPlikow") as? Bool ?? true
         allScreens = d.bool(forKey: "allScreens")
         zastepujeDock = d.bool(forKey: "dockJakoRezerwacja")
         hotKey = HotKeyChoice(rawValue: d.string(forKey: "hotKey") ?? "") ?? .optionSpace
@@ -79,6 +88,9 @@ final class Settings: ObservableObject {
         d.set(showTrash, forKey: "showTrash")
         d.set(showDownloads, forKey: "showDownloads")
         d.set(showPower, forKey: "showPower")
+        d.set(zamiastSpotlight, forKey: "zamiastSpotlight")
+        d.set(klawiszSpotlight, forKey: "klawiszSpotlight")
+        d.set(szukajPlikow, forKey: "szukajPlikow")
         d.set(allScreens, forKey: "allScreens")
         d.set(hotKey.rawValue, forKey: "hotKey")
     }
@@ -110,6 +122,9 @@ final class Settings: ObservableObject {
         showTrash = true
         showDownloads = true
         showPower = true
+        zamiastSpotlight = true
+        klawiszSpotlight = true
+        szukajPlikow = true
         allScreens = false
         hotKey = .optionSpace
     }
@@ -182,7 +197,19 @@ var barScreenFrame: NSRect {
 /// Tylko z głównego wątku (NSScreen).
 var ekranyCG: [CGRect] {
     let h = barScreenFrame.height
-    return NSScreen.screens.map { Reguly.ramkaCG($0.frame, wysokoscGlownego: h) }
+    let wynik = NSScreen.screens.map { Reguly.ramkaCG($0.frame, wysokoscGlownego: h) }
+    ekranyBlokada.lock(); _ekranyCGzTla = wynik; ekranyBlokada.unlock()
+    return wynik
+}
+
+/// Kopia `ekranyCG` dla kodu w tle (NSScreen tylko z głównego wątku). Odświeżana przy
+/// każdym odczycie na głównym wątku i przy zmianie monitorów.
+private let ekranyBlokada = NSLock()
+private var _ekranyCGzTla: [CGRect] = []
+var ekranyCGzTla: [CGRect] {
+    if Thread.isMainThread { return ekranyCG }
+    ekranyBlokada.lock(); defer { ekranyBlokada.unlock() }
+    return _ekranyCGzTla
 }
 
 /// Ekran, na którym jest teraz kursor — a więc i pasek, w który kliknięto. Menu,

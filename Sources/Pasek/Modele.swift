@@ -164,6 +164,9 @@ enum StartRow: Identifiable {
     case app(AppEntry)
     case calc(expression: String, result: String)
     case pane(SettingsPane)
+    case plik(PlikWynik)
+    /// Otwiera wyszukiwanie zaawansowane (w treści plików) z tym tekstem.
+    case wZawartosci(String)
     case web(String)
 
     var id: String {
@@ -171,6 +174,8 @@ enum StartRow: Identifiable {
         case .app(let e): return "app-" + e.id
         case .calc(_, let r): return "calc-" + r
         case .pane(let p): return "pane-" + p.id
+        case .plik(let p): return "plik-" + p.id
+        case .wZawartosci: return "wZawartosci"
         case .web: return "web"
         }
     }

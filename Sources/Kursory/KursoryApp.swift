@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 /// albo koło menu. Jedna lista dla całej aplikacji — wcześniej pasek miał osobną zakładkę
 /// z formularzem i okno wyglądało jak dwie aplikacje w jednym.
 enum Panel: Hashable {
-    case pasek, menuStart, system, zgody
+    case pasek, menuStart, okna, system, zgody
     case set(String)
     case cursor(String)
     case wheel
@@ -31,6 +31,7 @@ struct ContentView: View {
                 Section("Varta") {
                     Label("Pasek", systemImage: "rectangle.bottomthird.inset.filled").tag(Panel.pasek)
                     Label("Menu Start", systemImage: "square.grid.3x3").tag(Panel.menuStart)
+                    Label("Rozmieszczanie okien", systemImage: "rectangle.split.2x1").tag(Panel.okna)
                     Label("System", systemImage: "gearshape").tag(Panel.system)
                     Label("Zgody", systemImage: "lock.shield").tag(Panel.zgody)
                 }
@@ -54,6 +55,7 @@ struct ContentView: View {
             switch selection {
             case .pasek: PasekForm()
             case .menuStart: MenuStartForm()
+            case .okna: RozmieszczanieForm()
             case .system: SystemForm()
             case .zgody: ZgodyForm()
             case .set(let id):
@@ -72,6 +74,12 @@ struct ContentView: View {
         // Tylko przy kursorach: przy ustawieniach paska te przyciski nic by nie znaczyły.
         .safeAreaInset(edge: .top) {
             if selection?.dotyczyKursorow == true { pasekNarzedzi }
+        }
+        // Inne miejsca aplikacji (np. menu na pasku) otwierają ustawienia od razu na
+        // konkretnej zakładce.
+        .onReceive(NawigacjaUstawien.shared.$zadany.compactMap { $0 }) { p in
+            selection = p
+            DispatchQueue.main.async { NawigacjaUstawien.shared.zadany = nil }
         }
         .confirmationDialog("Przywrócić wszystkie kursory systemowe?", isPresented: $confirmReset) {
             Button("Przywróć wszystkie", role: .destructive) { store.resetAll() }

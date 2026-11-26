@@ -75,4 +75,30 @@ func pasekTests() {
         Check.equal("nigdy poniżej minimum Docka", Reguly.rozmiarDocka(dlaPaska: 20), 16)
         Check.equal("najwyższy pasek 72 pt", Reguly.rozmiarDocka(dlaPaska: 72), 52)
     }
+
+    Check.suite("Menu Start: strzałki") {
+        // 3 przypięte w siatce 2 kolumn, 1 „najczęściej", litera A z 2 aplikacjami w 2 kolumnach.
+        let e = NawigacjaPrzegladania.uloz([
+            .init(ids: ["p1", "p2", "p3"], kolumny: 2),
+            .init(ids: ["c1"], kolumny: 1),
+            .init(ids: ["a1", "a2"], kolumny: 2),
+        ])
+        Check.equal("układ: kafelki 2 w rzędzie, każda sekcja od nowego wiersza", e.map { "\($0.id)@\($0.wiersz),\($0.kolumna)" },
+                    ["p1@0,0", "p2@0,1", "p3@1,0", "c1@2,0", "a1@3,0", "a2@3,1"])
+        Check.equal("↓ z prawego kafelka: kafelek pod nim", NawigacjaPrzegladania.pion(e, od: "p2", krok: 1), "p3")
+        Check.equal("↓ z siatki na listę: jej wiersz", NawigacjaPrzegladania.pion(e, od: "p3", krok: 1), "c1")
+        Check.equal("↓ na końcu zostaje", NawigacjaPrzegladania.pion(e, od: "a2", krok: 1), "a2")
+        Check.equal("→ następna pozycja", NawigacjaPrzegladania.poziom(e, od: "p1", krok: 1), "p2")
+        let u = CGFloat(40)
+        let ekranOdGory: [String: CGRect] = ["p1": CGRect(x: 0, y: 30, width: 80, height: u),
+                                             "p2": CGRect(x: 90, y: 30, width: 80, height: u),
+                                             "c1": CGRect(x: 0, y: 120, width: 300, height: u)]
+        Check.equal("menu od góry: pierwszy przypięty kafelek, nie litera A",
+                    NawigacjaPrzegladania.najwyzejWidoczny(e, ramki: ekranOdGory, wysokoscWidoku: 500), "p1")
+        let przewiniete: [String: CGRect] = ["c1": CGRect(x: 0, y: -35, width: 300, height: u),
+                                             "a1": CGRect(x: 0, y: 12, width: 150, height: u),
+                                             "a2": CGRect(x: 160, y: 12, width: 150, height: u)]
+        Check.equal("po przewinięciu: najwyższy wiersz widoczny przynajmniej w połowie, lewy",
+                    NawigacjaPrzegladania.najwyzejWidoczny(e, ramki: przewiniete, wysokoscWidoku: 500), "a1")
+    }
 }

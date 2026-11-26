@@ -46,16 +46,20 @@ func splitWords(_ s: String) -> [String] {
     return out.map(normalize)
 }
 
-func isSubsequence(_ q: String, of s: String) -> Bool {
-    var it = s.makeIterator()
-    for c in q {
-        var found = false
-        while let x = it.next() {
-            if x == c { found = true; break }
-        }
-        if !found { return false }
-    }
-    return true
+/// Jak dobrze nazwa pasuje do wpisanego tekstu (0 — wcale). Tylko ciągłe fragmenty:
+/// cała nazwa, jej początek, początek słowa, inicjały („vsc") albo kawałek ze środka.
+///
+/// Bez dopasowania „liter w kolejności z przerwami": „doku" trafiało wtedy w
+/// „wiDOK blatU" (polska nazwa Desk View), bo d-o-k-u występują w tej kolejności —
+/// wynik, którego nikt szukający dokumentów się nie spodziewa.
+func ocenaNazwy(_ q: String, qc: String, tokens: [String], _ k: SearchKey) -> Int {
+    if k.full == q || k.compact == qc { return 1000 }
+    if k.full.hasPrefix(q) || k.compact.hasPrefix(qc) { return 850 }
+    if k.words.contains(where: { $0.hasPrefix(q) }) { return 700 }
+    if tokens.count > 1, tokens.allSatisfy({ t in k.words.contains { $0.hasPrefix(t) } }) { return 680 }
+    if qc.count >= 2 && k.initials.hasPrefix(qc) { return 600 }
+    if k.full.contains(q) { return 450 }
+    return 0
 }
 
 struct SearchKey: Hashable, Codable {

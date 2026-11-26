@@ -7,13 +7,9 @@ import SwiftUI
 // osobne ikony. Menu wyrastają z lewej krawędzi przycisku, tak jak menu aplikacji.
 
 /// Przycisk zasobnika: ikona (albo kilka) w HoverBoxie, klik otwiera menu nad paskiem.
-///
-/// `wysokosc` — ikony stojące obok Kosza (Pobrane, zasilanie) mają jego wysokość
-/// przycisku, ikony stanu (sieć, dźwięk, bateria) niższą, jak zegar obok nich.
-/// Podświetlenie i pole kliknięcia idą za tą ramką, więc musi być jedna.
+/// Ma pełną wysokość paska — podświetlenie i pole kliknięcia idą za tą ramką.
 struct ZasobnikPrzycisk<Content: View>: View {
     let help: String
-    var wysokosc: CGFloat?
     /// Dostaje lewą krawędź przycisku (globalnie) i sama otwiera menu — także później,
     /// gdy jego zawartość trzeba najpierw przeczytać w tle.
     let otworz: (_ x: CGFloat, _ ekran: NSRect) -> Void
@@ -21,18 +17,17 @@ struct ZasobnikPrzycisk<Content: View>: View {
     @ObservedObject private var settings = Settings.shared
     @State private var lewo: CGFloat = 0
 
-    init(help: String, wysokosc: CGFloat? = nil, menu: @escaping () -> NSMenu,
+    init(help: String, menu: @escaping () -> NSMenu,
          @ViewBuilder content: @escaping () -> Content) {
-        self.init(help: help, wysokosc: wysokosc,
+        self.init(help: help,
                   otworz: { x, ekran in popUpAboveBar(menu(), x: x, ekran: ekran) },
                   content: content)
     }
 
-    init(help: String, wysokosc: CGFloat? = nil,
+    init(help: String,
          otworz: @escaping (_ x: CGFloat, _ ekran: NSRect) -> Void,
          @ViewBuilder content: @escaping () -> Content) {
         self.help = help
-        self.wysokosc = wysokosc
         self.otworz = otworz
         self.content = content
     }
@@ -43,7 +38,7 @@ struct ZasobnikPrzycisk<Content: View>: View {
                 .font(.system(size: 13))
                 .padding(.horizontal, 8)
                 .frame(minWidth: 32)
-                .frame(height: wysokosc ?? settings.contentHeight)
+                .frame(height: settings.buttonHeight)
         }
         // Położenie przycisku czytamy z tła, a klik łapie sam HoverBox. Przezroczysta
         // nakładka do klikania zabierała mu najechanie kursorem — stąd brak podświetlenia.
@@ -75,10 +70,8 @@ struct LewaKrawedz: View {
 /// Folder Pobrane — to, co w Docku siedziało po prawej stronie kreski.
 /// Klik pokazuje trzy ostatnio pobrane pliki i przycisk do całego folderu.
 struct PobraneButton: View {
-    var height: CGFloat
-
     var body: some View {
-        ZasobnikPrzycisk(help: "Pobrane", wysokosc: height, otworz: Pobrane.pokazMenu) {
+        ZasobnikPrzycisk(help: "Pobrane", otworz: Pobrane.pokazMenu) {
             Image(systemName: "arrow.down.circle")
                 .font(.system(size: 18, weight: .medium))
                 .frame(width: 28)
@@ -185,11 +178,10 @@ enum Pobrane {
 /// Kosz: klik pokazuje ostatnio usunięte rzeczy i przyciski „Otwórz" / „Opróżnij",
 /// upuszczenie pliku na ikonę wyrzuca go do Kosza.
 struct KoszButton: View {
-    var height: CGFloat
     @State private var cel = false
 
     var body: some View {
-        ZasobnikPrzycisk(help: "Kosz", wysokosc: height, otworz: Kosz.pokazMenu) {
+        ZasobnikPrzycisk(help: "Kosz", otworz: Kosz.pokazMenu) {
             Image(systemName: cel ? "trash.fill" : "trash")
                 .font(.system(size: 18, weight: .medium))
                 .frame(width: 28)
@@ -358,10 +350,8 @@ struct BateriaButton: View {
 }
 
 struct ZasilanieButton: View {
-    var height: CGFloat
-
     var body: some View {
-        ZasobnikPrzycisk(help: "Zasilanie", wysokosc: height, menu: Zasobnik.menuZasilania) {
+        ZasobnikPrzycisk(help: "Zasilanie", menu: { Zasobnik.menuZasilania() }) {
             Image(systemName: "power")
                 .font(.system(size: 16, weight: .medium))
                 .frame(width: 24)
@@ -438,15 +428,19 @@ enum Zasobnik {
     /// na dysk (tryb `hibernatemode 3`), więc po rozładowaniu baterii i tak wraca.
     /// Ponowne uruchomienie, wyłączenie i wylogowanie pokazują systemowe okno
     /// z odliczaniem — chroni przed przypadkowym kliknięciem i pozwala zachować okna.
-    static func menuZasilania() -> NSMenu {
+    /// `przed` — co zrobić przed każdym poleceniem (menu Start musi się najpierw schować).
+    static func menuZasilania(przed: @escaping () -> Void = {}) -> NSMenu {
         let m = NSMenu()
-        m.addItem(ActionItem("Uśpij", symbol: "moon", Power.sleep))
-        m.addItem(ActionItem("Zablokuj ekran", symbol: "lock", Power.lock))
+        func dodaj(_ tytul: String, _ symbol: String, _ akcja: @escaping () -> Void) {
+            m.addItem(ActionItem(tytul, symbol: symbol) { przed(); akcja() })
+        }
+        dodaj("Uśpij", "moon", Power.sleep)
+        dodaj("Zablokuj ekran", "lock", Power.lock)
         m.addItem(.separator())
-        m.addItem(ActionItem("Uruchom ponownie…", symbol: "arrow.clockwise", Power.restart))
-        m.addItem(ActionItem("Wyłącz…", symbol: "power", Power.shutdown))
+        dodaj("Uruchom ponownie…", "arrow.clockwise", Power.restart)
+        dodaj("Wyłącz…", "power", Power.shutdown)
         m.addItem(.separator())
-        m.addItem(ActionItem("Wyloguj…", symbol: "rectangle.portrait.and.arrow.right", Power.logout))
+        dodaj("Wyloguj…", "rectangle.portrait.and.arrow.right", Power.logout)
         return m
     }
 }

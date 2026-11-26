@@ -138,8 +138,7 @@ struct StartTile: View {
             .padding(.vertical, 6)
             .padding(.horizontal, 4)
         }
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(highlighted ? Color.accentColor.opacity(0.22) : .clear))
+        .background(Rectangle().fill(highlighted ? Color.accentColor.opacity(0.22) : .clear))
         .onTapGesture { model.open(url); StartMenu.shared.hide() }
         .overlay(alignment: .leading) { DropLine(active: celDropu) }
         .onDrag {
@@ -186,8 +185,7 @@ struct RowShell<Content: View>: View {
             .padding(.horizontal, 8)
             .frame(height: 40)
         }
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
-            .fill(highlighted ? Color.accentColor.opacity(0.22) : .clear))
+        .background(Rectangle().fill(highlighted ? Color.accentColor.opacity(0.22) : .clear))
         .onTapGesture(perform: action)
     }
 }
@@ -353,6 +351,50 @@ struct AppRow: View {
         }
         .contextMenu { PinMenuItems(url: entry.url, model: model) }
     }
+}
+
+/// Przycisk w stopce menu Start, który otwiera menu. Zwykłe `Menu` ze SwiftUI nie
+/// dostawało podświetlenia po najechaniu — tu ten sam HoverBox co przy kole zębatym
+/// obok, a menu wyrasta w górę z lewej krawędzi przycisku.
+struct PrzyciskZMenu: View {
+    let systemName: String
+    let help: String
+    let menu: () -> NSMenu
+    @State private var kotwica = KotwicaMenu()
+
+    var body: some View {
+        HoverBox {
+            Image(systemName: systemName)
+                .font(.system(size: 16, weight: .medium))
+                .foregroundStyle(.primary)
+                .frame(width: 44, height: 40)
+        }
+        .background(UchwytKotwicy(kotwica: kotwica))
+        .onTapGesture { kotwica.pokaz(menu()) }
+        .help(help)
+    }
+}
+
+/// Widok AppKit pod przyciskiem — względem niego NSMenu wie, gdzie się otworzyć.
+final class KotwicaMenu {
+    weak var widok: NSView?
+
+    func pokaz(_ menu: NSMenu) {
+        guard let v = widok, v.window != nil else {
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+            return
+        }
+        // Punkt to lewy górny róg menu: tyle nad przyciskiem, ile menu jest wysokie.
+        let nad = wysokoscWidoczna(menu) + 4
+        let y = v.isFlipped ? -nad : v.bounds.maxY + nad
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: v)
+    }
+}
+
+struct UchwytKotwicy: NSViewRepresentable {
+    let kotwica: KotwicaMenu
+    func makeNSView(context: Context) -> NSView { let v = NSView(); kotwica.widok = v; return v }
+    func updateNSView(_ v: NSView, context: Context) { kotwica.widok = v }
 }
 
 struct StartMenuView: View {
@@ -656,6 +698,22 @@ struct StartMenuView: View {
         }
     }
 
+    /// Te same polecenia co przycisk zasilania na pasku, plus ustawienia i zakończenie Varty.
+    /// Przed każdym poleceniem menu Start się chowa.
+    private static func menuZasilania() -> NSMenu {
+        let m = Zasobnik.menuZasilania(przed: { StartMenu.shared.hide() })
+        m.insertItem(ActionItem("Ustawienia Varty…", symbol: "gearshape") {
+            StartMenu.shared.hide(); SettingsWindow.shared.show()
+        }, at: 0)
+        m.insertItem(.separator(), at: 1)
+        m.addItem(.separator())
+        m.addItem(ActionItem("Zakończ Vartę", symbol: "xmark.circle") { NSApp.terminate(nil) })
+        m.addItem(ActionItem("Przywróć paski macOS i zakończ", symbol: "dock.rectangle") {
+            Power.restoreBarsAndQuit()
+        })
+        return m
+    }
+
     private var footer: some View {
         HStack {
             HoverBox {
@@ -663,8 +721,8 @@ struct StartMenuView: View {
                     AwatarKonta(rozmiar: 28)
                     Text(NSFullUserName()).font(.system(size: 13))
                 }
-                .padding(.horizontal, 6)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 8)
+                .frame(height: 40)
             }
             .onTapGesture {
                 StartMenu.shared.hide()
@@ -676,25 +734,7 @@ struct StartMenuView: View {
                 StartMenu.shared.hide()
                 SettingsWindow.shared.show()
             }
-            Menu {
-                Button("Ustawienia Varty…") { StartMenu.shared.hide(); SettingsWindow.shared.show() }
-                Divider()
-                Button("Uśpij") { StartMenu.shared.hide(); Power.sleep() }
-                Button("Zablokuj ekran") { StartMenu.shared.hide(); Power.lock() }
-                Divider()
-                Button("Uruchom ponownie…") { StartMenu.shared.hide(); Power.restart() }
-                Button("Wyłącz…") { StartMenu.shared.hide(); Power.shutdown() }
-                Button("Wyloguj…") { StartMenu.shared.hide(); Power.logout() }
-                Divider()
-                Button("Zakończ Vartę") { NSApp.terminate(nil) }
-                Button("Przywróć paski macOS i zakończ") { Power.restoreBarsAndQuit() }
-            } label: {
-                Image(systemName: "power").font(.system(size: 16, weight: .medium))
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Zasilanie")
+            PrzyciskZMenu(systemName: "power", help: "Zasilanie", menu: Self.menuZasilania)
         }
     }
 }

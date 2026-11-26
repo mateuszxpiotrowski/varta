@@ -33,6 +33,7 @@ Nagrywanie ekranu, Automatyzacja Findera) z opisem, do czego służą, i przeł�
   (odświeżane co sekundę) — klik podnosi wybrane. Dwa różne terminale czy dwie przeglądarki
   rozróżnisz po obrazku, nie po samym tytule.
   Przypięte aplikacje **przeciąga się myszą**, żeby zmienić kolejność.
+  Podświetlenia po najechaniu są **kwadratowe i na całą wysokość paska**.
 - **Lewo:** nazwa aktywnej aplikacji → klik pokazuje jej menu (Plik, Edycja, Widok…).
 - **Prawo:** sieć / dźwięk / bateria (klik = szybkie ustawienia), zegar z datą (klik = Kalendarz),
   wąski pasek przy krawędzi = Pokaż pulpit.

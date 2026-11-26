@@ -105,10 +105,9 @@ final class Settings: ObservableObject {
         }
     }
 
-    /// Elementy paska skalują się z jego wysokością – inaczej suwak wysokości albo
-    /// zostawiałby pustą przestrzeń, albo obcinał przyciski.
-    var contentHeight: CGFloat { max(24, CGFloat(barHeight) - 12) }
-    var buttonHeight: CGFloat { max(28, CGFloat(barHeight) - 6) }
+    /// Każdy przycisk paska ma jego pełną wysokość — podświetlenie po najechaniu
+    /// wypełnia całe pole, od górnej do dolnej krawędzi paska.
+    var buttonHeight: CGFloat { CGFloat(barHeight) }
 
     func reset() {
         barHeight = 48

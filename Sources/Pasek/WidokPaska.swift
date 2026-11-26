@@ -26,6 +26,9 @@ struct AppIcon: View {
     }
 }
 
+/// Podświetlenie po najechaniu — jedno dla paska, menu Start i podglądu okien.
+/// Kwadratowe i na całą ramkę przycisku, jak w Windows 10: na pasku przyciski mają
+/// pełną jego wysokość, więc podświetlenie sięga od krawędzi do krawędzi.
 struct HoverBox<Content: View>: View {
     var active = false
     @ViewBuilder var content: () -> Content
@@ -33,7 +36,7 @@ struct HoverBox<Content: View>: View {
 
     var body: some View {
         content()
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+            .background(Rectangle()
                 .fill(Color.primary.opacity(hover ? 0.10 : (active ? 0.07 : 0))))
             .contentShape(Rectangle())
             .onHover { hover = $0 }
@@ -504,7 +507,7 @@ struct AppMenuButton: View {
                     .foregroundStyle(.secondary)
             }
             .padding(.horizontal, 10)
-            .frame(height: settings.contentHeight)
+            .frame(height: settings.buttonHeight)
         }
         .frame(maxWidth: 240, alignment: .leading)
         // Menu ma wyrastać z lewej krawędzi przycisku, a nie z miejsca kliknięcia —
@@ -530,7 +533,7 @@ struct ClockView: View {
                 .monospacedDigit()
             }
             .padding(.horizontal, 10)
-            .frame(height: settings.contentHeight)
+            .frame(height: settings.buttonHeight)
         }
         .onTapGesture { AppModel.shared.showClockMenu(atX: NSEvent.mouseLocation.x) }
         .help("Kalendarz")
@@ -567,15 +570,15 @@ struct TaskbarView: View {
                 HStack(spacing: 4) {
                     AppMenuButton(model: model)
                     Spacer()
-                    if settings.showDownloads { PobraneButton(height: settings.buttonHeight) }
-                    if settings.showTrash { KoszButton(height: settings.buttonHeight) }
+                    if settings.showDownloads { PobraneButton() }
+                    if settings.showTrash { KoszButton() }
                     HStack(spacing: 0) {
                         SiecButton(model: model)
                         GlosnoscButton()
                         if let b = model.battery { BateriaButton(bateria: b) }
                     }
                     ClockView()
-                    if settings.showPower { ZasilanieButton(height: settings.buttonHeight) }
+                    if settings.showPower { ZasilanieButton() }
                     // "Pokaż pulpit" – wąski pasek przy prawej krawędzi, jak w Windows
                     if settings.showDesktopButton {
                         Rectangle()

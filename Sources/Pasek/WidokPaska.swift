@@ -338,9 +338,32 @@ final class WindowPeek {
     private var pid: pid_t = 0
     /// Ekran, nad którego paskiem wisi podgląd — przy kilku monitorach nie zawsze główny.
     private var ekran: NSRect = barScreenFrame
+    /// Otwarte menu: prawy klik na ikonie, menu zasobnika, menu aplikacji. Podgląd
+    /// otwierany 0,45 s po najechaniu lądował NAD menu z prawego kliku i zasłaniał
+    /// „Ukryj" i „Zakończ". Póki menu jest otwarte, podglądu nie ma wcale.
+    private var menuOtwarte = false
+    private var obserwatorzy: [NSObjectProtocol] = []
+
+    /// Poziom podglądu: nad paskiem i pyłem rozsypującej się ikony, ale pod wszystkimi
+    /// menu (te mają `.popUpMenu`) — menu ma zawsze pierwszeństwo.
+    static let poziom = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
+
+    private init() {
+        let nc = NotificationCenter.default
+        // Bez kolejki: blok wykona się od razu, w trakcie otwierania menu.
+        obserwatorzy = [
+            nc.addObserver(forName: NSMenu.didBeginTrackingNotification, object: nil, queue: nil) { [weak self] _ in
+                self?.menuOtwarte = true
+                self?.hide()
+            },
+            nc.addObserver(forName: NSMenu.didEndTrackingNotification, object: nil, queue: nil) { [weak self] _ in
+                self?.menuOtwarte = false
+            },
+        ]
+    }
 
     func request(pid: pid_t, name: String, icon: NSImage, x: CGFloat) {
-        guard Settings.shared.windowPeek else { return }
+        guard Settings.shared.windowPeek, !menuOtwarte else { return }
         schowaj?.cancel()
         if self.pid == pid, panel?.isVisible == true { return }
         pokaz?.cancel()
@@ -407,6 +430,7 @@ final class WindowPeek {
     }
 
     private func present(pid: pid_t, name: String, icon: NSImage, x: CGFloat) {
+        guard !menuOtwarte else { return }
         let okna = AppModel.shared.okna[pid] ?? []
         // Jak w Windows: podgląd także dla jednego okna — ale tylko z miniaturą. Bez niej
         // kafelek z samą ikoną i tytułem nie mówi nic ponad to, co widać na przycisku.
@@ -418,7 +442,7 @@ final class WindowPeek {
         let rect = Self.ramka(dla: okna.count, srodek: x, ekran: ekran)
 
         panel?.orderOut(nil)
-        let p = makePanel(NSPanel.self, contentRect: rect, level: .popUpMenu,
+        let p = makePanel(NSPanel.self, contentRect: rect, level: Self.poziom,
                           behavior: [.canJoinAllSpaces, .transient, .ignoresCycle],
                           root: WindowPeekView(pid: pid, name: name, icon: icon, okna: okna))
         p.orderFrontRegardless()

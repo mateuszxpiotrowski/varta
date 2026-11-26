@@ -33,6 +33,10 @@ Nagrywanie ekranu, Automatyzacja Findera) z opisem, do czego służą, i przeł�
   (odświeżane co sekundę) — klik podnosi wybrane. Dwa różne terminale czy dwie przeglądarki
   rozróżnisz po obrazku, nie po samym tytule.
   Przypięte aplikacje **przeciąga się myszą**, żeby zmienić kolejność.
+  Ikona, która **znika z paska** (zamknięta nieprzypięta aplikacja albo odpięta), **rozsypuje
+  się w pył**: od prawego górnego rogu, a wiatr niesie drobiny w prawo i w górę, poza pasek.
+  Jej miejsce zamyka się płynnie dopiero wtedy, gdy pył odleci. Odpięcie działającej aplikacji
+  nie ma animacji, bo ikona zostaje na pasku. Wyłącznik: Ustawienia → Pasek → Zawartość.
   Podświetlenia po najechaniu są **kwadratowe i na całą wysokość paska**.
 - **Lewo:** nazwa aktywnej aplikacji → klik pokazuje jej menu (Plik, Edycja, Widok…).
 - **Prawo:** sieć / dźwięk / bateria (klik = szybkie ustawienia), zegar z datą (klik = Kalendarz),
@@ -84,7 +88,7 @@ Nagrywanie ekranu, Automatyzacja Findera) z opisem, do czego służą, i przeł�
 ### Ustawienia
 Menu Start → **koło zębate** w stopce. Trzy zakładki:
 - **Pasek** — wysokość, ikona przycisku Aplikacje, „Pokaż pulpit", podgląd okien, Kosz i Pobrane
-  na pasku, menu Start, skrót, uruchamianie przy logowaniu, zastąpienie Docka, pasek na
+  na pasku, animacja rozsypania ikony, menu Start, skrót, uruchamianie przy logowaniu, zastąpienie Docka, pasek na
   wszystkich monitorach;
 - **Kursory** — zestawy kursorów i koło menu w Finderze;
 - **Zgody** — stan trzech zgód systemowych z przyciskami do ich nadania.

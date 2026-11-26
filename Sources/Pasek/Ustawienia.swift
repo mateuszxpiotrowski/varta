@@ -38,6 +38,7 @@ struct PasekForm: View {
                 Toggle("Kosz na pasku", isOn: $settings.showTrash)
                 Toggle("Folder Pobrane na pasku", isOn: $settings.showDownloads)
                 Toggle("Przycisk zasilania na pasku", isOn: $settings.showPower)
+                Toggle("Ikona znikająca z paska rozsypuje się w pył", isOn: $settings.animacjaZnikania)
             }
             Section("Podgląd okien") {
                 Toggle("Podgląd okien po najechaniu na aplikację", isOn: $settings.windowPeek)

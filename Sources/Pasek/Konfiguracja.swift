@@ -34,6 +34,8 @@ final class Settings: ObservableObject {
     @Published var showTrash: Bool         { didSet { write() } }
     @Published var showDownloads: Bool     { didSet { write() } }
     @Published var showPower: Bool         { didSet { write() } }
+    /// Ikona znikająca z paska rozsypuje się w pył (Rozsypanie.swift).
+    @Published var animacjaZnikania: Bool  { didSet { write() } }
     /// ⌘Spacja (i ⌥⌘Spacja) otwiera wyszukiwanie Varty zamiast Spotlight.
     @Published var zamiastSpotlight: Bool  { didSet { write() } }
     /// Klawisz Spotlight (F4 z lupą) otwiera wyszukiwanie Varty.
@@ -62,6 +64,7 @@ final class Settings: ObservableObject {
         showTrash = d.object(forKey: "showTrash") as? Bool ?? true
         showDownloads = d.object(forKey: "showDownloads") as? Bool ?? true
         showPower = d.object(forKey: "showPower") as? Bool ?? true
+        animacjaZnikania = d.object(forKey: "animacjaZnikania") as? Bool ?? true
         zamiastSpotlight = d.object(forKey: "zamiastSpotlight") as? Bool ?? true
         klawiszSpotlight = d.object(forKey: "klawiszSpotlight") as? Bool ?? true
         szukajPlikow = d.object(forKey: "szukajPlikow") as? Bool ?? true
@@ -88,6 +91,7 @@ final class Settings: ObservableObject {
         d.set(showTrash, forKey: "showTrash")
         d.set(showDownloads, forKey: "showDownloads")
         d.set(showPower, forKey: "showPower")
+        d.set(animacjaZnikania, forKey: "animacjaZnikania")
         d.set(zamiastSpotlight, forKey: "zamiastSpotlight")
         d.set(klawiszSpotlight, forKey: "klawiszSpotlight")
         d.set(szukajPlikow, forKey: "szukajPlikow")
@@ -121,6 +125,7 @@ final class Settings: ObservableObject {
         showTrash = true
         showDownloads = true
         showPower = true
+        animacjaZnikania = true
         zamiastSpotlight = true
         klawiszSpotlight = true
         szukajPlikow = true

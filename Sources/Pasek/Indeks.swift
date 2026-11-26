@@ -243,6 +243,15 @@ struct TaskItem: Identifiable {
     let app: NSRunningApplication?
 }
 
+/// Puste miejsce po ikonie, która zniknęła z paska — patrz `AppModel.duchy`.
+struct DuchIkony: Identifiable {
+    let id: String
+    /// Pozycja, która zniknęła: z niej ikona i położenie do animacji.
+    let item: TaskItem
+    /// Jej miejsce na pasku przed zniknięciem.
+    let indeks: Int
+}
+
 struct BatteryInfo: Equatable {
     let percent: Int
     /// Bateria faktycznie się ładuje.

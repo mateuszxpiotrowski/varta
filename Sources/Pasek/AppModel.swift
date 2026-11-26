@@ -16,9 +16,14 @@ import ScreenCaptureKit
 final class AppModel: ObservableObject {
     static let shared = AppModel()
 
-    @Published var pinned: [URL] = []
+    @Published var pinned: [URL] = [] { didSet { sprawdzZnikniecia() } }
     @Published var startPins: [URL] = []
-    @Published var running: [NSRunningApplication] = []
+    @Published var running: [NSRunningApplication] = [] { didSet { sprawdzZnikniecia() } }
+    /// Ikony, które właśnie zniknęły z paska (zamknięta nieprzypięta aplikacja albo
+    /// odpięta). Przez chwilę trzymają swoje miejsce — puste, bo nad nim rozsypuje się
+    /// pył — a potem miejsce zamyka się płynnie, zamiast od razu przesuwać sąsiadów.
+    @Published private(set) var duchy: [DuchIkony] = []
+    private var poprzednieZadania: [TaskItem]?
     @Published var frontmostApp: NSRunningApplication?
     @Published private(set) var allApps: [AppEntry] = []
     @Published private(set) var groupedApps: [LetterGroup] = []
@@ -405,6 +410,25 @@ final class AppModel: ObservableObject {
         }
         // Przełączenie aplikacji nie zmienia zbioru uruchomionych – nie publikuj bez potrzeby.
         if fresh.map(\.processIdentifier) != running.map(\.processIdentifier) { running = fresh }
+    }
+
+    /// Porównuje pasek sprzed i po zmianie listy przypiętych albo uruchomionych.
+    private func sprawdzZnikniecia() {
+        let nowe = taskItems
+        defer { poprzednieZadania = nowe }
+        guard let stare = poprzednieZadania, Rozsypanie.wlaczone else { return }
+        func opis(_ i: TaskItem) -> (id: String, sciezka: String?) { (i.id, i.url.map(resolvedPath)) }
+        let zniknely = Set(Pyl.zniknely(stare: stare.map(opis), nowe: nowe.map(opis)))
+        guard !zniknely.isEmpty else { return }
+        let nowi = stare.enumerated()
+            .filter { zniknely.contains($0.element.id) }
+            .map { DuchIkony(id: "duch-" + UUID().uuidString, item: $0.element, indeks: $0.offset) }
+        duchy += nowi
+        let ids = Set(nowi.map(\.id))
+        // Miejsce zamyka się, gdy front rozpadu przejdzie przez całą ikonę.
+        DispatchQueue.main.asyncAfter(deadline: .now() + Pyl.czasFrontu + Pyl.rozrzutFrontu) { [weak self] in
+            withAnimation(.easeInOut(duration: 0.25)) { self?.duchy.removeAll { ids.contains($0.id) } }
+        }
     }
 
     var taskItems: [TaskItem] {

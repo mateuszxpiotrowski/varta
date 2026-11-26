@@ -16,7 +16,7 @@ KEYCH   := $(HOME)/Library/Keychains/login.keychain-db
 SRC     := $(wildcard Sources/Pasek/*.swift Sources/Kursory/*.swift Sources/Rozmieszczanie/*.swift \
                      Sources/Wyszukiwanie/*.swift)
 # Testy kompilują tylko kod bez interfejsu: czystą logikę paska i silnik kursorów.
-TESTSRC := Sources/Pasek/Reguly.swift Sources/Pasek/Nawigacja.swift Sources/Pasek/Szukanie.swift Sources/Pasek/Pliki.swift \
+TESTSRC := Sources/Pasek/Reguly.swift Sources/Pasek/Nawigacja.swift Sources/Pasek/Pyl.swift Sources/Pasek/Szukanie.swift Sources/Pasek/Pliki.swift \
            Sources/Rozmieszczanie/Geometria.swift Sources/Wyszukiwanie/Silnik.swift $(addprefix Sources/Kursory/,CursorAPI.swift CursorDecoder.swift \
            CursorStore.swift BuiltInCursors.swift RadialMenu.swift FinderWheel.swift CapeFile.swift \
            WheelAction.swift Kursory.swift)

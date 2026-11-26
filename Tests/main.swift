@@ -9,5 +9,6 @@ MainActor.assumeIsolated {
     rozmieszczanieTests()
     plikiTests()
     wyszukiwanieTests()
+    pylTests()
     Check.finish()
 }

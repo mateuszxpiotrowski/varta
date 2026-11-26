@@ -85,6 +85,7 @@ struct TaskButton: View {
                 VStack(spacing: 3) {
                     AppIcon(image: model.icon(for: item),
                             size: max(16, min(28, min(width - 14, height - 14))))
+                        .background(RamkaIkonyNaPasku(id: item.id))
                         .overlay(alignment: .topTrailing) { plakietka }
                     wskaznik
                 }
@@ -543,6 +544,11 @@ struct ClockView: View {
 struct TaskbarView: View {
     @ObservedObject var model = AppModel.shared
     @ObservedObject var settings = Settings.shared
+    /// Ostatnie położenia ikon i okno paska — z nich animacja rozsypania wie, gdzie zacząć.
+    @State private var pamiec = PamiecPaska()
+
+    /// Przestrzeń współrzędnych całego paska; ikony podają w niej swoje ramki.
+    static let przestrzen = "pasek-zadan"
 
     // Miejsce rezerwowane po bokach, żeby środkowy pasek nie wjechał pod zasobnik.
     // Symetrycznie, bo przyciski mają zostać wyśrodkowane względem ekranu.
@@ -605,6 +611,12 @@ struct TaskbarView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .coordinateSpace(name: Self.przestrzen)
+        .background(UchwytPaska(pamiec: pamiec))
+        .onPreferenceChange(RamkiIkon.self) { pamiec.ramki.merge($0) { _, nowa in nowa } }
+        // Ikona zniknęła z paska — w jej miejscu rozsypuje się pył. Każdy pasek (także na
+        // drugim monitorze) animuje własną kopię ikony.
+        .onChange(of: model.duchy.map(\.id)) { _ in rozsypZnikniete() }
         // Pod paskiem leży prawdziwy Dock (rezerwuje miejsce). Półprzezroczysty materiał
         // pokazywałby jego rozmyte ikony, więc w tym trybie tło musi być kryjące.
         .background {
@@ -628,11 +640,92 @@ struct TaskbarView: View {
                           height: settings.buttonHeight) {
                 StartMenu.shared.toggle()
             }
-            ForEach(items) { item in
-                TaskButton(item: item, model: model, width: itemW, height: settings.buttonHeight)
+            ForEach(miejsca(items)) { m in
+                if let item = m.item {
+                    TaskButton(item: item, model: model, width: itemW, height: settings.buttonHeight)
+                } else {
+                    // Miejsce po zniknętej ikonie — puste, nad nim leci pył.
+                    Color.clear.frame(width: itemW, height: settings.buttonHeight)
+                }
             }
         }
     }
+
+    /// Przyciski plus puste miejsca po ikonach, które właśnie zniknęły (na ich dawnych pozycjach).
+    private func miejsca(_ items: [TaskItem]) -> [MiejscePaska] {
+        var wynik = items.map { MiejscePaska(id: $0.id, item: $0) }
+        for d in model.duchy.sorted(by: { $0.indeks < $1.indeks }) {
+            wynik.insert(MiejscePaska(id: d.id, item: nil), at: min(d.indeks, wynik.count))
+        }
+        return wynik
+    }
+
+    private func rozsypZnikniete() {
+        let biezace = Set(model.duchy.map(\.id))
+        pamiec.pokazane.formIntersection(biezace)
+        for d in model.duchy where !pamiec.pokazane.contains(d.id) {
+            pamiec.pokazane.insert(d.id)
+            if let r = pamiec.ramki.removeValue(forKey: d.item.id), let naEkranie = pamiec.naEkranie(r) {
+                Rozsypanie.pokaz(ikona: model.icon(for: d.item), ramka: naEkranie)
+            } else {
+                dziennikPaska.info("rozsypanie pominięte: ikona poza widocznym paskiem")
+            }
+        }
+    }
+}
+
+struct MiejscePaska: Identifiable {
+    let id: String
+    /// `nil` — puste miejsce po ikonie, która właśnie zniknęła.
+    let item: TaskItem?
+}
+
+/// Położenia ikon na pasku (w przestrzeni `TaskbarView.przestrzen`), po identyfikatorze pozycji.
+struct RamkiIkon: PreferenceKey {
+    static var defaultValue: [String: CGRect] = [:]
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue()) { _, nowa in nowa }
+    }
+}
+
+struct RamkaIkonyNaPasku: View {
+    let id: String
+
+    var body: some View {
+        GeometryReader { g in
+            Color.clear.preference(key: RamkiIkon.self, value: [id: g.frame(in: .named(TaskbarView.przestrzen))])
+        }
+    }
+}
+
+/// Pamięć jednego paska bez przerysowywania: ostatnie położenia ikon (zostają po zniknięciu
+/// ikony — właśnie wtedy są potrzebne) i widok AppKit, przez który liczymy miejsce na ekranie.
+final class PamiecPaska {
+    var ramki: [String: CGRect] = [:]
+    var pokazane: Set<String> = []
+    weak var widok: NSView?
+
+    /// Ramka z przestrzeni paska (y w dół) na ekran (AppKit, y w górę). `nil`, gdy pasek
+    /// jest schowany (pełny ekran) albo ikona była poza widoczną częścią paska.
+    func naEkranie(_ r: CGRect) -> NSRect? {
+        guard let v = widok, let okno = v.window, okno.isVisible, okno.alphaValue > 0.5,
+              v.bounds.contains(CGPoint(x: r.midX, y: r.midY)) else { return nil }
+        let wynik = okno.convertToScreen(v.convert(r, to: nil))
+        let srodek = NSPoint(x: wynik.midX, y: wynik.midY)
+        guard NSScreen.screens.contains(where: { $0.frame.contains(srodek) }) else { return nil }
+        return wynik
+    }
+}
+
+/// Widok AppKit pod paskiem, odwrócony (y w dół) jak współrzędne SwiftUI.
+final class WidokOdwrocony: NSView {
+    override var isFlipped: Bool { true }
+}
+
+struct UchwytPaska: NSViewRepresentable {
+    let pamiec: PamiecPaska
+    func makeNSView(context: Context) -> NSView { let v = WidokOdwrocony(); pamiec.widok = v; return v }
+    func updateNSView(_ v: NSView, context: Context) { pamiec.widok = v }
 }
 
 /// Jeden kafelek podglądu. Osobny widok, bo krzyżyk zamykania pokazuje się dopiero

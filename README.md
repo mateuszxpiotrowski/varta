@@ -1,6 +1,6 @@
 # Varta
 
-**Beta 0.5** · macOS 13 Ventura or later · Swift, AppKit + SwiftUI · no third-party dependencies
+**Beta 0.5** · macOS 13 Ventura or later · Swift, AppKit + SwiftUI · no third-party dependencies · [free for noncommercial use](#license)
 
 Varta replaces the macOS Dock and menu bar with a taskbar at the bottom of the screen. It has a Start menu with search, live window previews, a ⌘Tab window switcher, a calendar under the clock, a system tray, window layouts on keyboard shortcuts, a radial menu in Finder and custom mouse cursors. It is one app with one settings window.
 
@@ -39,6 +39,7 @@ Varta replaces the macOS Dock and menu bar with a taskbar at the bottom of the s
 - [How it works](#how-it-works)
 - [Known limitations](#known-limitations)
 - [How the animations are made](#how-the-animations-are-made)
+- [License](#license)
 
 ## Taskbar
 
@@ -432,3 +433,15 @@ Because of them Varta cannot be sandboxed or sold on the App Store, and a macOS 
 `make pokaz` renders every animation into `docs/`, `make pokaz SCENY="kalendarz pyl"` only the chosen ones. The tool in `Narzedzia/Pokaz` composes each frame offscreen with SwiftUI `ImageRenderer`. Nothing is recorded from a real desktop, so the animations contain no wallpaper, files or data from the Mac they were made on: windows, files, events, messages and people are made up, and app icons are Apple's system icons. The taskbar, Start menu and menus are mockups of Varta's views, while Varta's own code computes the liquid and physics of the preview circles, the ⌘Tab carousel, the dust, the calendar with holidays, the arithmetic in search, the list of System Settings panes, the window layouts and the cursors. `ffmpeg` turns the frames into GIFs.
 
 Polish developer notes are in [CZYTAJ.md](CZYTAJ.md).
+
+## License
+
+Varta is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). This is not an OSI open-source license: it allows any noncommercial purpose and nothing else.
+
+- **Allowed:** using, studying and changing Varta, building new work on it, and sharing copies, changed or not. This covers personal use, hobby projects, research, education, and use by charities, schools, public research bodies and government institutions.
+- **Not allowed without a commercial license:** any commercial purpose, such as selling Varta or work based on it, putting it in a paid product or service, or using it inside a business.
+- **When you share a copy:** include the license, or its URL, and the `Required Notice:` line at the top of [LICENSE.md](LICENSE.md).
+
+**Commercial use.** If you want to make money with Varta or with code taken from it, you need a separate license from the author. Open an issue in this repository titled "Commercial license" and we will agree on the terms.
+
+**Contributions.** By sending a pull request you agree that your contribution is licensed under the same terms and that the author may also include it in commercial licenses of Varta.

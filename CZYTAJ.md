@@ -7,6 +7,10 @@ i jedno okno ustawień z zakładkami.
 - [Pasek zadań](#pasek-zadań) — przyciski aplikacji, podgląd okien, menu Start
 - [Kursory i koło menu](#kursory-i-koło-menu) — podmiana kursorów systemowych, koło w stylu GTA V
 
+Licencja: [PolyForm Noncommercial 1.0.0](LICENSE.md). Każdy może używać, zmieniać i udostępniać Vartę
+w celach niekomercyjnych. Sprzedaż i każde użycie komercyjne wymagają osobnej licencji od autora
+(zgłoszenie „Commercial license” w Issues). Szczegóły: [License](README.md#license).
+
 ---
 
 ## Pasek zadań

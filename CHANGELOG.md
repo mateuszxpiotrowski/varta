@@ -2,6 +2,11 @@
 
 Versions have the form `MAJOR.N.YY.MM.DD`: the main version set by the author, the number of the change within that day, and the date. Every version is a git tag `v<version>`. See [Versioning](README.md#versioning).
 
+## 0.5.2.26.12.10 (2026-12-10)
+
+- License: [PolyForm Noncommercial 1.0.0](LICENSE.md). Varta may be used, changed and shared for any noncommercial purpose; commercial use needs a separate license from the author. See [License](README.md#license).
+- The repository is public on GitHub.
+
 ## 0.5.1.26.12.10 (2026-12-10)
 
 First tagged beta. Everything below is new since the last untagged commit (`fd137be`).

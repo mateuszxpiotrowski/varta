@@ -2,48 +2,67 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-    <key>CFBundleIdentifier</key>
-    <string>pl.mateusz.varta</string>
-    <key>CFBundleName</key>
-    <string>Varta</string>
-    <key>CFBundleDisplayName</key>
-    <string>Varta</string>
-    <key>CFBundleExecutable</key>
-    <string>Varta</string>
-    <key>CFBundleIconFile</key>
-    <string>Varta</string>
-    <key>CFBundlePackageType</key>
-    <string>APPL</string>
-    <key>CFBundleShortVersionString</key>
-    <string>1.0</string>
-    <key>CFBundleVersion</key>
-    <string>1</string>
-    <key>LSMinimumSystemVersion</key>
-    <string>13.0</string>
-    <key>LSApplicationCategoryType</key>
-    <string>public.app-category.utilities</string>
-    <key>CFBundleDevelopmentRegion</key>
-    <string>pl</string>
-    <key>CFBundleLocalizations</key>
-    <array>
-        <string>pl</string>
-        <string>en</string>
-    </array>
-    <key>CFBundleAllowMixedLocalizations</key>
-    <true/>
-    <key>LSUIElement</key>
-    <true/>
-    <key>NSHighResolutionCapable</key>
-    <true/>
-    <key>NSPrincipalClass</key>
-    <string>NSApplication</string>
-    <key>NSDownloadsFolderUsageDescription</key>
-    <string>Przycisk Pobrane na pasku pokazuje ostatnio pobrane pliki, a wyszukiwanie w menu Start znajduje pliki z tego folderu.</string>
-    <key>NSDocumentsFolderUsageDescription</key>
-    <string>Wyszukiwanie w menu Start znajduje pliki i foldery z Dokumentów — bez tej zgody macOS ich nie pokazuje.</string>
-    <key>NSDesktopFolderUsageDescription</key>
-    <string>Wyszukiwanie w menu Start znajduje pliki i foldery z Biurka — bez tej zgody macOS ich nie pokazuje.</string>
-    <key>NSAppleEventsUsageDescription</key>
-    <string>Varta używa tego do dwóch rzeczy: blokowania ekranu, restartu, wyłączania i wylogowania z menu Start, oraz pytania Findera o bieżący folder, żeby koło menu działało w oknach folderów.</string>
+	<key>CFBundleAllowMixedLocalizations</key>
+	<true/>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>pl</string>
+	<key>CFBundleDisplayName</key>
+	<string>Varta</string>
+	<key>CFBundleExecutable</key>
+	<string>Varta</string>
+	<key>CFBundleIconFile</key>
+	<string>Varta</string>
+	<key>CFBundleIdentifier</key>
+	<string>pl.mateusz.varta</string>
+	<key>CFBundleLocalizations</key>
+	<array>
+		<string>pl</string>
+		<string>en</string>
+	</array>
+	<key>CFBundleName</key>
+	<string>Varta</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.5</string>
+	<key>CFBundleVersion</key>
+	<string>0.5.1.26.12.10</string>
+	<key>LSApplicationCategoryType</key>
+	<string>public.app-category.utilities</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>13.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Varta pyta Findera o bieżący folder (koło menu), otwiera i opróżnia Kosz oraz blokuje ekran, uruchamia ponownie, wyłącza i wylogowuje z menu zasilania, a klik w dzień kalendarza pod zegarem otwiera go w aplikacji Kalendarz.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Kalendarz pod zegarem na pasku pokazuje Twoje wydarzenia: kropki pod dniami i listę po najechaniu na dzień. Varta tylko je odczytuje.</string>
+	<key>NSCalendarsUsageDescription</key>
+	<string>Kalendarz pod zegarem na pasku pokazuje Twoje wydarzenia: kropki pod dniami i listę po najechaniu na dzień. Varta tylko je odczytuje.</string>
+	<key>NSContactsUsageDescription</key>
+	<string>Przy nieprzeczytanych rozmowach w podglądzie Wiadomości Varta pokazuje imiona i zdjęcia z Kontaktów zamiast numerów. Varta tylko je odczytuje.</string>
+	<key>NSDesktopFolderUsageDescription</key>
+	<string>Wyszukiwanie w menu Start znajduje pliki i foldery z Biurka — bez tej zgody macOS ich nie pokazuje.</string>
+	<key>NSDocumentsFolderUsageDescription</key>
+	<string>Wyszukiwanie w menu Start znajduje pliki i foldery z Dokumentów — bez tej zgody macOS ich nie pokazuje.</string>
+	<key>NSDownloadsFolderUsageDescription</key>
+	<string>Przycisk Pobrane na pasku pokazuje ostatnio pobrane pliki, a wyszukiwanie w menu Start znajduje pliki z tego folderu.</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+			</array>
+			<key>UTTypeDescription</key>
+			<string>Aplikacja przeciągana w Varcie</string>
+			<key>UTTypeIdentifier</key>
+			<string>pl.mateusz.varta.przeciagana-aplikacja</string>
+		</dict>
+	</array>
 </dict>
 </plist>

@@ -84,15 +84,16 @@ struct ContentView: View {
         .confirmationDialog("Przywrócić wszystkie kursory systemowe?", isPresented: $confirmReset) {
             Button("Przywróć wszystkie", role: .destructive) { store.resetAll() }
         } message: {
-            Text("Wszystkie wybrane pliki kursorów zostaną usunięte z aplikacji.")
+            Text("Wrócą kursory macOS. Twoje pliki na dysku zostaną — Varta przestanie ich używać.")
         }
-        .alert("Coś poszło nie tak", isPresented: Binding(
+        // Tytuł mówi, co się nie udało, treść — dlaczego i co zrobić.
+        .alert(store.errorMessage?.tytul ?? "", isPresented: Binding(
             get: { store.errorMessage != nil },
             set: { if !$0 { store.errorMessage = nil } }
         )) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(store.errorMessage ?? "")
+            Text(store.errorMessage?.tresc ?? "")
         }
         .alert("Koło menu", isPresented: Binding(
             get: { wheel.message != nil },

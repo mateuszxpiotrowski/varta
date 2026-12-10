@@ -27,10 +27,8 @@ struct Skrot: Codable, Hashable {
         if f.contains(.option) { m |= UInt32(optionKey) }
         if f.contains(.shift) { m |= UInt32(shiftKey) }
         if f.contains(.command) { m |= UInt32(cmdKey) }
-        let kod = UInt32(e.keyCode)
-        let silne = m & UInt32(controlKey | optionKey | cmdKey) != 0
-        guard silne || Self.funkcyjne.contains(Int(kod)) else { return nil }
-        self.init(kod: kod, modyfikatory: m)
+        guard Reguly.skrotBezpieczny(kod: Int(e.keyCode), modyfikatory: Int(m)) else { return nil }
+        self.init(kod: UInt32(e.keyCode), modyfikatory: m)
     }
 
     init(kod: UInt32, modyfikatory: UInt32) {
@@ -42,9 +40,8 @@ struct Skrot: Codable, Hashable {
         self.init(kod: UInt32(kod), modyfikatory: UInt32(modyfikatory))
     }
 
-    private static let funkcyjne: Set<Int> = [kVK_F1, kVK_F2, kVK_F3, kVK_F4, kVK_F5, kVK_F6, kVK_F7,
-                                             kVK_F8, kVK_F9, kVK_F10, kVK_F11, kVK_F12, kVK_F13,
-                                             kVK_F14, kVK_F15, kVK_F16, kVK_F17, kVK_F18, kVK_F19]
+    /// Patrz `Reguly.skrotBezpieczny`.
+    var bezpieczny: Bool { Reguly.skrotBezpieczny(kod: Int(kod), modyfikatory: Int(modyfikatory)) }
 
     private static let specjalne: [Int: String] = [
         kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓",

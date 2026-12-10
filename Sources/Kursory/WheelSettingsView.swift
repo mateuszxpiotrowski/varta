@@ -53,13 +53,16 @@ struct WheelDetail: View {
         }
     }
 
+    /// Dane do szukania usterek — schowane, bo na co dzień nic nie mówią.
     private var diagnostics: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text("Diagnostyka").font(.headline)
-            Text("Zauważone przytrzymania: \(wheel.seenPresses)")
-            Text("Ostatnio: \(wheel.lastNote)")
-            Text("Pełny zapis: ~/Library/Application Support/\(Kursory.nazwaKatalogu)/wheel.log")
-                .font(.caption)
+        DisclosureGroup("Szczegóły techniczne") {
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Zauważone przytrzymania: \(wheel.seenPresses)")
+                Text("Ostatnio: \(wheel.lastNote)")
+                Text("Pełny zapis: ~/Library/Application Support/\(Kursory.nazwaKatalogu)/wheel.log")
+                    .font(.caption)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .font(.callout)
         .foregroundStyle(.secondary)
@@ -86,7 +89,7 @@ private struct PermissionNotice: View {
                 Text(Self.stale)
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("Otwórz Ustawienia", action: openSettings)
+                Button("Otwórz Ustawienia systemowe…", action: openSettings)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(6)
@@ -277,7 +280,7 @@ private struct WheelActionEditor: View {
 
             Form {
                 TextField("Nazwa", text: $action.title)
-                TextField("Ikona (nazwa symbolu SF)", text: $action.symbol)
+                TextField("Ikona (np. folder, star, trash)", text: $action.symbol)
                 Picker("Pokazuj", selection: $action.scope) {
                     ForEach(WheelAction.Scope.allCases, id: \.self) { Text($0.label).tag($0) }
                 }

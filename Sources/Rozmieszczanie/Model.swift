@@ -61,7 +61,11 @@ final class Rozmieszczanie: ObservableObject {
         cykl = z?.cykl ?? true
         wMenuPaska = z?.wMenuPaska ?? true
         skroty = z?.skroty ?? Self.zestawVarta
-        wlasne = z?.wlasne ?? []
+        // Układy bez kroków (mógł je zapisać import sprzed sprawdzania) odpadają —
+        // edytor by się na nich wywrócił.
+        wlasne = (z?.wlasne ?? []).compactMap { u in
+            Geometria.krokiZPliku(u.kroki).map { var u = u; u.kroki = $0; return u }
+        }
         kolumny = z?.kolumny ?? 12
         wiersze = z?.wiersze ?? 6
         // Ustawienia zapisane przed dodaniem głównych akcji dostają ich skróty, o ile
@@ -122,13 +126,15 @@ final class Rozmieszczanie: ObservableObject {
         return nil
     }
 
-    /// Nazwa akcji (albo skrótu menu Start), która ma ten sam skrót co `id`.
+    /// Nazwa akcji (albo skrótu menu Start czy przełącznika okien), która ma ten sam skrót co `id`.
     /// Pierwsza w kolejności wygrywa, kolejne czekają, aż użytkownik to rozstrzygnie.
     func konflikt(_ id: String) -> String? {
         guard let s = skroty[id] else { return nil }
         if let start = Settings.shared.hotKey.binding, start.code == s.kod, start.modifiers == s.modyfikatory {
             return "menu Start"
         }
+        if Settings.shared.przelacznikOkien.skroty.contains(s) { return "przełącznik okien" }
+        if ZamiastSpotlight.skroty.contains(s) { return "menu Start (zamiast Spotlight)" }
         let moj = kolejnosc.firstIndex(of: id) ?? kolejnosc.count
         return kolejnosc.prefix(moj).first { skroty[$0] == s }.map(nazwa)
     }
@@ -208,21 +214,28 @@ final class Rozmieszczanie: ObservableObject {
         return try? enc.encode(PlikUkladow(uklady: wlasne, skroty: s))
     }
 
-    /// Dokłada układy z pliku; te o tym samym identyfikatorze podmienia.
+    /// Dokłada układy z pliku; te o tym samym identyfikatorze podmienia. Plik może pochodzić
+    /// od kogoś innego albo być poprawiany ręcznie, więc sprawdzamy to, czego pilnuje edytor:
+    /// układ ma od 1 do 8 kroków, a skrót ma ⌃/⌥/⌘ (albo jest klawiszem funkcyjnym) —
+    /// sama litera zabrałaby ją każdemu polu tekstowemu w systemie. Skróty tylko dla
+    /// układów z tego pliku, jak w `eksport` — nie dla wbudowanych akcji.
     @discardableResult
     func importuj(_ d: Data) -> Int {
         guard let p = try? JSONDecoder().decode(PlikUkladow.self, from: d) else { return 0 }
         var w = wlasne
+        var wczytane: Set<String> = []
         for u in p.uklady {
+            guard let kroki = Geometria.krokiZPliku(u.kroki) else { continue }
             var u = u
-            u.kroki = u.kroki.map(\.poprawiony)
+            u.kroki = kroki
+            wczytane.insert(u.id.uuidString)
             if let i = w.firstIndex(where: { $0.id == u.id }) { w[i] = u } else { w.append(u) }
         }
         var s = skroty
-        for (k, v) in p.skroty { s[k] = v }
+        for (k, v) in p.skroty where wczytane.contains(k) && v.bezpieczny { s[k] = v }
         wlasne = w
         skroty = s
-        return p.uklady.count
+        return wczytane.count
     }
 
     // MARK: Menu na pasku

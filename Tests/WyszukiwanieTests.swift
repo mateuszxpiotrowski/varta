@@ -27,6 +27,19 @@ func wyszukiwanieTests() {
         var zle = OpcjeSzukania(); zle.tekst = "(niedomkniete"; zle.regex = true
         Check.that("błędne wyrażenie zgłasza błąd zamiast się wywracać", (try? Dopasowanie(zle)) == nil)
         Check.that("pusty tekst — błąd", (try? Dopasowanie(OpcjeSzukania())) == nil)
+        let plik = "pierwszy wiersz\nTODO: drugi\n  TODO wcięte\nkoniec;"
+        Check.equal("^ jak w grep: początek każdego wiersza, nie tylko pliku",
+                    Silnik.przeszukaj(plik, d("^TODO", regex: true)).map(\.wiersz), [2])
+        Check.equal("$ jak w grep: koniec każdego wiersza",
+                    Silnik.przeszukaj("a;\nb\nc;\nd", d(";$", regex: true)).map(\.wiersz), [1, 3])
+    }
+
+    Check.suite("Wyszukiwanie zaawansowane: rozpoznawanie skanów") {
+        Check.equal("wszystkie strony rozpoznane — tekst stron po kolei",
+                    OCR.rozpoznajStrony(3) { "strona \($0 + 1)" }, "strona 1\nstrona 2\nstrona 3")
+        Check.that("strona, której nie udało się rozpoznać — brak wyniku, nic nie trafia do pamięci",
+                   OCR.rozpoznajStrony(3) { $0 == 1 ? nil : "x" } == nil)
+        Check.equal("strona bez tekstu (pusta kartka) to nie błąd", OCR.rozpoznajStrony(2) { _ in "" }, "\n")
     }
 
     Check.suite("Wyszukiwanie zaawansowane: wiersze i pliki") {

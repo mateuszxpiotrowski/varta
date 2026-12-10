@@ -15,6 +15,19 @@ import ApplicationServices
 enum Integracja {
     static func wlacz(wysokoscPaska: Double) {
         let tile = Reguly.rozmiarDocka(dlaPaska: wysokoscPaska)
+        // Schowany całkiem: autoukrywanie, a opóźnienie tak długie, że Dock nie wysuwa się
+        // nigdy (poza pełnym ekranem, gdzie macOS je ignoruje — tam zasłania go pasek).
+        // Miejsca dla paska pilnuje wtedy Varta, więc Rectangle'owi nic nie zmieniamy.
+        let ukryty = Settings.shared.ukryjDock
+        let autoukrywanie = ukryty
+            ? "defaults write com.apple.dock autohide -bool true\n    defaults write com.apple.dock autohide-delay -float 1000"
+            : "defaults write com.apple.dock autohide -bool false\n    defaults delete com.apple.dock autohide-delay 2>/dev/null"
+        let rectangle = ukryty ? "" : """
+            if defaults read com.knollsoft.Rectangle screenEdgeGapBottom >/dev/null 2>&1; then
+              defaults delete com.knollsoft.Rectangle screenEdgeGapBottom
+              if pgrep -x Rectangle >/dev/null; then killall Rectangle; sleep 1; open -a Rectangle; fi
+            fi
+            """
         // Rozmiar sprzed Varty zapamiętujemy raz — przy kolejnych włączeniach w Docku
         // siedzi już nasz, pomniejszony.
         let skrypt = """
@@ -22,8 +35,7 @@ enum Integracja {
               defaults write pl.mateusz.varta dockTilesizePrzed -int "$(defaults read com.apple.dock tilesize 2>/dev/null || echo 48)"
             fi
             defaults write com.apple.dock orientation -string bottom
-            defaults write com.apple.dock autohide -bool false
-            defaults delete com.apple.dock autohide-delay 2>/dev/null
+            \(autoukrywanie)
             defaults write com.apple.dock autohide-time-modifier -float 0
             defaults write com.apple.dock tilesize -int \(tile)
             defaults write com.apple.dock magnification -bool false
@@ -31,12 +43,20 @@ enum Integracja {
             defaults write com.apple.dock launchanim -bool false
             defaults write NSGlobalDomain _HIHideMenuBar -bool true
             killall Dock
-            if defaults read com.knollsoft.Rectangle screenEdgeGapBottom >/dev/null 2>&1; then
-              defaults delete com.knollsoft.Rectangle screenEdgeGapBottom
-              if pgrep -x Rectangle >/dev/null; then killall Rectangle; sleep 1; open -a Rectangle; fi
-            fi
+            \(rectangle)
             """
         Power.run("/bin/sh", ["-c", skrypt])
+    }
+
+    /// Przy starcie: Dock ma być schowany albo leżeć pod paskiem tak, jak mówi ustawienie
+    /// (zmienione w starszej wersji, ręcznie albo przez ⌥⌘D, które przełącza autoukrywanie).
+    static func zgodnijDock(wysokoscPaska: Double) {
+        guard Settings.shared.zastepujeDock else { return }
+        let dock = UserDefaults(suiteName: "com.apple.dock")
+        let ukryty = dock?.bool(forKey: "autohide") == true
+        guard ukryty != Settings.shared.ukryjDock else { return }
+        dziennikPaska.notice("Dock: autoukrywanie \(ukryty) zamiast \(Settings.shared.ukryjDock) — stosuję ustawienie")
+        wlacz(wysokoscPaska: wysokoscPaska)
     }
 
     static func wylacz(then done: (() -> Void)? = nil) {
@@ -80,6 +100,11 @@ final class Zgody: ObservableObject {
     @Published private(set) var pelnyDostep = false
     /// Zgoda na pliki zmieniła się od startu — Spotlight zobaczy ją dopiero po restarcie.
     @Published private(set) var trzebaRestartu = false
+    /// Wydarzenia z aplikacji Kalendarz w kalendarzu pod zegarem.
+    @Published private(set) var kalendarze: KalendarzApple.Dostep = .nieZapytano
+    @Published private(set) var kontakty: KalendarzApple.Dostep = .nieZapytano
+    /// Reguła sudo „Nie usypiaj" po zamknięciu klapy.
+    @Published private(set) var administrator = false
 
     private var timer: Timer?
     private static let queue = DispatchQueue(label: "pl.mateusz.varta.zgody", qos: .utility)
@@ -94,12 +119,18 @@ final class Zgody: ObservableObject {
 
     func odswiez() {
         dostepnosc = AXIsProcessTrusted()
+        PilnowanieDolu.shared.odswiez()       // zgoda na Dostępność mogła właśnie przyjść
         nagrywanie = CGPreflightScreenCaptureAccess()
+        if kalendarze != KalendarzApple.dostep { kalendarze = KalendarzApple.dostep }
+        let k = NieprzeczytaneWiadomosci.dostepDoKontaktow
+        if kontakty != k { kontakty = k }
+        NieUsypiaj.shared.odswiezZgode()
+        if administrator != NieUsypiaj.shared.zgoda { administrator = NieUsypiaj.shared.zgoda }
         sprawdzFindera(pytaj: false)
         Self.queue.async { [weak self] in
             let stan: Stan = WyszukiwaniePlikow.maDostep().map { $0 ? .jest : .brak } ?? .nieznany
             let pelny = WyszukiwaniePlikow.maPelnyDostep()
-            let restart = (stan == .jest && !WyszukiwaniePlikow.dostepPrzyStarcie)
+            let restart = (stan == .jest && WyszukiwaniePlikow.dostepPrzyStarcie == false)
                 || (pelny && !WyszukiwaniePlikow.pelnyDostepPrzyStarcie)
             DispatchQueue.main.async {
                 guard let self else { return }
@@ -123,6 +154,39 @@ final class Zgody: ObservableObject {
 
     func poprosOFindera() { sprawdzFindera(pytaj: true) }
 
+    /// Cofa zgodę systemową Varty: `tccutil reset` — macOS zapomina decyzję, a gdy Varta
+    /// znowu będzie jej potrzebować, zapyta od nowa. Gdy się nie uda, otwiera właściwy panel
+    /// Ustawień systemowych, gdzie Vartę odznacza się ręcznie.
+    func cofnij(_ nazwa: String, uslugi: [String], panel: String, skutki: String) {
+        let a = NSAlert()
+        a.messageText = "Cofnąć zgodę „\(nazwa)”?"
+        a.informativeText = "Przestanie działać: " + skutki.prefix(1).lowercased() + skutki.dropFirst()
+            + "\n\nmacOS zapomni decyzję; gdy Varta znowu będzie potrzebować tej zgody, zapyta od nowa."
+        a.addButton(withTitle: "Cofnij zgodę")
+        a.addButton(withTitle: "Anuluj")
+        NSApp.activate(ignoringOtherApps: true)
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let id = Bundle.main.bundleIdentifier ?? "pl.mateusz.varta"
+        Self.queue.async { [weak self] in
+            let ok = uslugi.allSatisfy { Self.tccutil(["reset", $0, id]) }
+            DispatchQueue.main.async {
+                if !ok { openSettings(panel) }
+                self?.odswiez()
+            }
+        }
+    }
+
+    private static func tccutil(_ argumenty: [String]) -> Bool {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        p.arguments = argumenty
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return false }
+        p.waitUntilExit()
+        return p.terminationStatus == 0
+    }
+
     /// Pytanie o Automatyzację potrafi czekać na odpowiedź użytkownika, więc w tle.
     private func sprawdzFindera(pytaj: Bool) {
         Self.queue.async { [weak self] in
@@ -139,46 +203,100 @@ final class Zgody: ObservableObject {
     }
 }
 
+/// Zgody z opisem, do czego służą: nadane mają „Cofnij…", brakujące — przycisk do nadania.
+/// `pelna` — także zgody funkcji dodatkowych (Kalendarze, Kontakty, administrator); ekran powitalny
+/// pokazuje tylko podstawowe.
 struct ZgodyView: View {
+    var pelna = true
     @StateObject private var zgody = Zgody()
+
+    private static let panel = "com.apple.settings.PrivacySecurity.extension?"
+    private static let opisDostepnosci = "Menu aktywnej aplikacji, wybór konkretnego okna, koło menu w Finderze, "
+        + "plakietki na ikonach i chowanie paska w pełnym ekranie."
+    private static let opisNagrywania = "Miniatury i prawdziwe tytuły okien w podglądzie. Po nadaniu zgody "
+        + "macOS wymaga ponownego uruchomienia Varty."
+    private static let opisFindera = "Koło menu w oknach folderów (pytanie Findera o bieżący folder) "
+        + "i opróżnianie Kosza z paska. Na pulpicie koło działa bez niej."
+    private static let opisDysku = "Jeden przełącznik na wszystkie foldery: Dokumenty, Biurko, Pobrane, "
+        + "iCloud Drive, dyski zewnętrzne i sieciowe — wyszukiwanie w menu Start "
+        + "znajdzie wtedy wszystko. Także rozmowy z nieprzeczytanymi w podglądzie Wiadomości. "
+        + "Włącz Vartę na liście, która się otworzy."
+    private static let opisFolderow = "Wyszukiwanie plików w menu Start i ostatnie pobrane na pasku. "
+        + "Bez zgody Spotlight nie pokazuje Varcie plików z tych folderów."
+    private static let opisKalendarzy = "Wydarzenia z aplikacji Kalendarz w kalendarzu pod zegarem: kropki "
+        + "pod dniami i lista po najechaniu. Varta tylko je odczytuje."
+    private static let opisKontaktow = "Imiona i zdjęcia przy nieprzeczytanych rozmowach w podglądzie "
+        + "Wiadomości. Bez zgody — numery i adresy. Varta tylko je odczytuje."
+    private static let opisAdministratora = "„Nie usypiaj” także po zamknięciu klapy: reguła sudo, która pozwala "
+        + "Varcie wyłącznie wyłączać i przywracać usypianie Maca. Nadanie i cofnięcie — za hasłem administratora."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            wiersz("Dostępność", jest: zgody.dostepnosc,
-                   opis: "Menu aktywnej aplikacji, wybór konkretnego okna, koło menu w Finderze, "
-                       + "plakietki na ikonach i chowanie paska w pełnym ekranie.",
-                   przycisk: "Nadaj zgodę…") { zgody.poprosODostepnosc() }
-            wiersz("Nagrywanie ekranu", jest: zgody.nagrywanie,
-                   opis: "Miniatury i prawdziwe tytuły okien w podglądzie. Po nadaniu zgody "
-                       + "macOS wymaga ponownego uruchomienia Varty.",
-                   przycisk: "Nadaj zgodę…") { zgody.poprosONagrywanie() }
-            wiersz("Automatyzacja: Finder", jest: zgody.finder == .jest,
-                   opis: "Koło menu w oknach folderów (pytanie Findera o bieżący folder) "
-                       + "i opróżnianie Kosza z paska. Na pulpicie koło działa bez niej.",
-                   przycisk: zgody.finder == .brak ? "Otwórz ustawienia…" : "Zapytaj…") {
-                if zgody.finder == .brak {
-                    openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_Automation")
-                } else {
-                    zgody.poprosOFindera()
-                }
-            }
-            wiersz("Pełny dostęp do dysku (zalecane)", jest: zgody.pelnyDostep,
-                   opis: "Jeden przełącznik na wszystkie foldery: Dokumenty, Biurko, Pobrane, "
-                       + "iCloud Drive, dyski zewnętrzne i sieciowe — wyszukiwanie w menu Start "
-                       + "znajdzie wtedy wszystko. Włącz Vartę na liście, która się otworzy.",
-                   przycisk: "Otwórz ustawienia…") {
-                openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
-            }
+            wiersz("Dostępność", jest: zgody.dostepnosc, opis: Self.opisDostepnosci,
+                   przycisk: "Nadaj zgodę…", akcja: { zgody.poprosODostepnosc() },
+                   cofnij: { zgody.cofnij("Dostępność", uslugi: ["Accessibility"], panel: AXMenuMirror.accessibilityPane,
+                                          skutki: Self.opisDostepnosci) })
+            wiersz("Nagrywanie ekranu", jest: zgody.nagrywanie, opis: Self.opisNagrywania,
+                   przycisk: "Nadaj zgodę…", akcja: { zgody.poprosONagrywanie() },
+                   cofnij: { zgody.cofnij("Nagrywanie ekranu", uslugi: ["ScreenCapture"], panel: Self.panel + "Privacy_ScreenCapture",
+                                          skutki: "Miniatury i prawdziwe tytuły okien w podglądzie.") })
+            wiersz("Automatyzacja: Finder", jest: zgody.finder == .jest, opis: Self.opisFindera,
+                   przycisk: zgody.finder == .brak ? "Otwórz Ustawienia systemowe…" : "Nadaj zgodę…",
+                   akcja: {
+                       if zgody.finder == .brak { openSettings(Self.panel + "Privacy_Automation") } else { zgody.poprosOFindera() }
+                   },
+                   cofnij: { zgody.cofnij("Automatyzacja", uslugi: ["AppleEvents"], panel: Self.panel + "Privacy_Automation",
+                                          skutki: "Koło menu w oknach folderów i opróżnianie Kosza z paska. "
+                                              + "Cofa też sterowanie innymi aplikacjami (System Events — blokada ekranu "
+                                              + "i zasilanie, Kalendarz — otwieranie dnia).") })
+            wiersz("Pełny dostęp do dysku (zalecane)", jest: zgody.pelnyDostep, opis: Self.opisDysku,
+                   przycisk: "Otwórz Ustawienia systemowe…", akcja: { openSettings(Self.panel + "Privacy_AllFiles") },
+                   cofnij: { zgody.cofnij("Pełny dostęp do dysku", uslugi: ["SystemPolicyAllFiles"], panel: Self.panel + "Privacy_AllFiles",
+                                          skutki: "Wyszukiwanie we wszystkich folderach, dyskach zewnętrznych i sieciowych, "
+                                              + "nieprzeczytane rozmowy w podglądzie Wiadomości.") })
             wiersz("Pliki i foldery (Dokumenty, Biurko, Pobrane)",
-                   jest: zgody.foldery == .jest || zgody.pelnyDostep,
-                   opis: "Wyszukiwanie plików w menu Start i ostatnie pobrane na pasku. "
-                       + "Bez zgody Spotlight nie pokazuje Varcie plików z tych folderów.",
-                   przycisk: zgody.foldery == .brak ? "Otwórz ustawienia…" : "Zapytaj…") {
-                if zgody.foldery == .brak {
-                    openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")
-                } else {
-                    WyszukiwaniePlikow.poprosODostep()
-                }
+                   jest: zgody.foldery == .jest || zgody.pelnyDostep, opis: Self.opisFolderow,
+                   przycisk: zgody.foldery == .brak ? "Otwórz Ustawienia systemowe…" : "Nadaj zgodę…",
+                   akcja: {
+                       if zgody.foldery == .brak {
+                           openSettings(Self.panel + "Privacy_FilesAndFolders")
+                       } else {
+                           WyszukiwaniePlikow.poprosODostep()
+                       }
+                   },
+                   // Przy pełnym dostępie do dysku foldery są nadane przez niego — cofa się tamto.
+                   cofnij: zgody.pelnyDostep ? nil : {
+                       zgody.cofnij("Pliki i foldery",
+                                    uslugi: ["SystemPolicyDocumentsFolder", "SystemPolicyDesktopFolder", "SystemPolicyDownloadsFolder"],
+                                    panel: Self.panel + "Privacy_FilesAndFolders", skutki: Self.opisFolderow)
+                   })
+            if pelna {
+                wiersz("Kalendarze", jest: zgody.kalendarze == .jest, opis: Self.opisKalendarzy,
+                       przycisk: zgody.kalendarze == .brak ? "Otwórz Ustawienia systemowe…" : "Nadaj zgodę…",
+                       akcja: {
+                           if zgody.kalendarze == .brak {
+                               openSettings(KalendarzApple.panelZgody)
+                           } else {
+                               KalendarzApple.shared.poprosODostep { _ in zgody.odswiez() }
+                           }
+                       },
+                       cofnij: { zgody.cofnij("Kalendarze", uslugi: ["Calendar"], panel: KalendarzApple.panelZgody,
+                                              skutki: "Wydarzenia z aplikacji Kalendarz w kalendarzu pod zegarem.") })
+                wiersz("Kontakty", jest: zgody.kontakty == .jest, opis: Self.opisKontaktow,
+                       przycisk: zgody.kontakty == .brak ? "Otwórz Ustawienia systemowe…" : "Nadaj zgodę…",
+                       akcja: {
+                           if zgody.kontakty == .brak {
+                               openSettings(NieprzeczytaneWiadomosci.panelKontaktow)
+                           } else {
+                               NieprzeczytaneWiadomosci.shared.poprosOKontakty { zgody.odswiez() }
+                           }
+                       },
+                       cofnij: { zgody.cofnij("Kontakty", uslugi: ["AddressBook"], panel: NieprzeczytaneWiadomosci.panelKontaktow,
+                                              skutki: "Imiona i zdjęcia przy rozmowach w podglądzie Wiadomości.") })
+                wiersz("Administrator: „Nie usypiaj” po zamknięciu klapy", jest: zgody.administrator,
+                       opis: Self.opisAdministratora,
+                       przycisk: "Nadaj zgodę…", akcja: { NieUsypiaj.shared.ustawTrybKlapy(true) },
+                       cofnij: { NieUsypiaj.shared.cofnijZgode() })
             }
             if zgody.trzebaRestartu {
                 HStack(spacing: 10) {
@@ -196,8 +314,8 @@ struct ZgodyView: View {
         .onDisappear { zgody.stop() }
     }
 
-    private func wiersz(_ nazwa: String, jest: Bool, opis: String,
-                        przycisk: String, akcja: @escaping () -> Void) -> some View {
+    private func wiersz(_ nazwa: String, jest: Bool, opis: String, przycisk: String,
+                        akcja: @escaping () -> Void, cofnij: (() -> Void)? = nil) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: jest ? "checkmark.seal.fill" : "exclamationmark.triangle.fill")
                 .foregroundStyle(jest ? Color.green : Color.orange)
@@ -210,7 +328,10 @@ struct ZgodyView: View {
             }
             Spacer(minLength: 8)
             if jest {
-                Text("Nadana").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                VStack(alignment: .trailing, spacing: 4) {
+                    Text("Nadana").font(.system(size: 11.5)).foregroundStyle(.secondary)
+                    if let cofnij { Button("Cofnij…", action: cofnij).controlSize(.small) }
+                }
             } else {
                 Button(przycisk, action: akcja)
             }
@@ -224,24 +345,32 @@ struct PowitanieView: View {
     @ObservedObject private var settings = Settings.shared
     let zamknij: () -> Void
 
+    /// „ikona siatki na pasku, ⌘Spacja albo ⌥Spacja" — według bieżących ustawień.
+    private var jakOtworzycStart: String {
+        var sposoby = ["ikona siatki na pasku"]
+        if settings.zamiastSpotlight { sposoby.append("⌘Spacja") }
+        if settings.hotKey != .off { sposoby.append(settings.hotKey.label) }
+        guard let ostatni = sposoby.last, sposoby.count > 1 else { return sposoby[0] }
+        return sposoby.dropLast().joined(separator: ", ") + " albo " + ostatni
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Witaj w Varcie").font(.system(size: 22, weight: .bold))
                 Text("Pasek zadań, menu Start, własne kursory i koło menu w Finderze. "
-                   + "Żeby wszystko działało, Varta potrzebuje trzech zgód i jednej decyzji.")
+                   + "Żeby wszystko działało, Varta potrzebuje kilku zgód macOS i jednej decyzji.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
 
-            GroupBox("Zgody") { ZgodyView().padding(8) }
+            GroupBox("Zgody") { ZgodyView(pelna: false).padding(8) }
 
             GroupBox("Zastąpienie Docka") {
                 VStack(alignment: .leading, spacing: 6) {
                     Toggle("Varta zastępuje Dock i pasek menu macOS", isOn: $settings.zastepujeDock)
-                    Text("Dock zostaje schowany pod paskiem i rezerwuje dla niego miejsce, więc "
-                       + "okna innych aplikacji kończą się nad paskiem. Da się to cofnąć jednym "
-                       + "przełącznikiem w ustawieniach.")
+                    Text(Settings.opisZastapieniaDocka
+                       + " Da się to cofnąć jednym przełącznikiem w ustawieniach.")
                         .font(.system(size: 11.5)).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -249,7 +378,7 @@ struct PowitanieView: View {
             }
 
             HStack {
-                Text("Menu Start: ikona siatki na pasku albo \(settings.hotKey.label).")
+                Text("Menu Start: \(jakOtworzycStart).")
                     .font(.system(size: 11.5)).foregroundStyle(.secondary)
                 Spacer()
                 Button("Gotowe", action: zamknij).keyboardShortcut(.defaultAction)

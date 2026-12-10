@@ -26,6 +26,17 @@ enum ZamiastSpotlight {
     private static var wylaczoneSystemowe: [Int32] = []
     private static var przemapowane = false
 
+    /// Skróty, które Varta bierze przy bieżących ustawieniach. Rozmieszczanie okien ich nie
+    /// dostaje (`Rozmieszczanie.konflikt`) — inaczej układ zapisany na ⌘Spację, zarejestrowany
+    /// przy starcie wcześniej, zabierał ją menu Start, a systemowy Spotlight był już wyłączony.
+    static var skroty: [Skrot] {
+        let s = Settings.shared
+        var w: [Skrot] = []
+        if s.zamiastSpotlight { w += [Skrot(kVK_Space, cmdKey), Skrot(kVK_Space, cmdKey | optionKey)] }
+        if s.klawiszSpotlight { w.append(Skrot(kVK_F18, 0)) }
+        return w
+    }
+
     /// Stan z ustawień — przy starcie i po każdej zmianie przełączników.
     static func zastosuj() {
         przywroc()
@@ -56,10 +67,12 @@ enum ZamiastSpotlight {
         // Tylko te, które sami wyłączyliśmy — skrót wyłączony przez użytkownika zostaje wyłączony.
         for nr in wylaczoneSystemowe { SymbolicHotKey.ustaw(nr, wlaczony: true) }
         wylaczoneSystemowe = []
-        if przemapowane {
-            MapowanieKlawiszy.usun(z: klawiszSzukaj)
-            przemapowane = false
-        }
+        // Zawsze, nie tylko gdy ten proces pamięta, że przemapował: po awarii, wymuszonym
+        // zamknięciu czy `kill -9` przemapowanie zostawało w sterowniku do restartu komputera,
+        // a klawisz Spotlight wysyłał F18, którego nikt nie obsługiwał. Zdejmujemy wyłącznie
+        // własny wpis, więc bez Varty w tle to nic nie zmienia.
+        MapowanieKlawiszy.usun(z: klawiszSzukaj, na: klawiszF18)
+        przemapowane = false
     }
 
     private static func dodaj(_ s: Skrot, _ akcja: @escaping () -> Void) {
@@ -72,7 +85,8 @@ enum ZamiastSpotlight {
 }
 
 /// Systemowe skróty macOS, włączane i wyłączane w serwerze okien na czas sesji.
-private enum SymbolicHotKey {
+/// Systemowe skróty w serwerze okien (⌘Spacja Spotlight, ⌘Tab przełącznika aplikacji).
+enum SymbolicHotKey {
     private typealias UstawFn = @convention(c) (Int32, Bool) -> CGError
     private typealias CzyFn = @convention(c) (Int32) -> Bool
     private static let ustawFn = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "CGSSetSymbolicHotKeyEnabled")
@@ -96,40 +110,63 @@ private enum SymbolicHotKey {
     }
 }
 
-/// Przemapowanie klawiszy w sterowniku (to samo, co `hidutil property --set UserKeyMapping`).
-/// Trzyma cudze przemapowania: dokłada i zdejmuje tylko swoje.
+/// Przemapowanie klawiszy w sterowniku (to samo, co `hidutil property --matching … --set
+/// UserKeyMapping`). Każda klawiatura ma własną listę i każdą zmieniamy osobno, dokładając
+/// i zdejmując tylko swój wpis. Zapis „dla całego systemu" (jak `hidutil` bez `--matching`)
+/// rozlewał listę pierwszej klawiatury na wszystkie urządzenia: zamiana ⌘ i ⌥ ustawiona
+/// tylko dla klawiatury zewnętrznej trafiała też na wbudowaną i zostawała tam do restartu.
+/// Klawiatura podłączona później dostaje przemapowanie przy następnym `zastosuj`.
 private enum MapowanieKlawiszy {
     private static let klucz = "UserKeyMapping" as CFString
-    private static let zrodlo = "HIDKeyboardModifierMappingSrc"
-    private static let cel = "HIDKeyboardModifierMappingDst"
 
     private static var klient: IOHIDEventSystemClient { IOHIDEventSystemClientCreateSimpleClient(kCFAllocatorDefault) }
 
-    /// Obecne przemapowania — z pierwszej klawiatury, która jakieś ma.
-    private static func obecne(_ k: IOHIDEventSystemClient) -> [[String: UInt64]] {
-        let uslugi = (IOHIDEventSystemClientCopyServices(k) as? [IOHIDServiceClient]) ?? []
-        for u in uslugi {
-            if let m = IOHIDServiceClientCopyProperty(u, klucz) as? [[String: NSNumber]], !m.isEmpty {
-                return m.map { $0.mapValues(\.uint64Value) }
-            }
+    /// Klawiatury i przyciski multimedialne (Consumer Control) — tylko stamtąd przychodzi
+    /// klawisz Spotlight. Reszty urządzeń (czujniki, gładzik) nie dotykamy.
+    private static func klawiatury(_ k: IOHIDEventSystemClient) -> [IOHIDServiceClient] {
+        // Po wszystkich deklarowanych rolach urządzenia, nie tylko głównej.
+        ((IOHIDEventSystemClientCopyServices(k) as? [IOHIDServiceClient]) ?? []).filter { u in
+            IOHIDServiceClientConformsTo(u, 1, 6) != 0 || IOHIDServiceClientConformsTo(u, 12, 1) != 0
         }
-        return []
     }
 
-    private static func zapisz(_ m: [[String: UInt64]], _ k: IOHIDEventSystemClient) -> Bool {
-        let wartosc = m.map { $0.mapValues { NSNumber(value: $0) } } as CFArray
-        return IOHIDEventSystemClientSetProperty(k, klucz, wartosc)
+    private static func lista(_ wartosc: CFTypeRef?) -> [[String: UInt64]] {
+        ((wartosc as? [[String: NSNumber]]) ?? []).map { $0.mapValues(\.uint64Value) }
     }
 
+    private static func cf(_ m: [[String: UInt64]]) -> CFArray {
+        m.map { $0.mapValues { NSNumber(value: $0) } } as CFArray
+    }
+
+    /// `true`, gdy przemapowanie jest choć na jednej klawiaturze.
     static func dodaj(z: UInt64, na: UInt64) -> Bool {
         let k = klient
-        var m = obecne(k).filter { $0[zrodlo] != z }
-        m.append([zrodlo: z, cel: na])
-        return zapisz(m, k)
+        sprzatnijGlobalne(k, z: z, na: na)
+        var jest = false
+        for u in klawiatury(k) {
+            let m = lista(IOHIDServiceClientCopyProperty(u, klucz))
+            guard let nowa = Reguly.zMapowaniem(m, z: z, na: na) else { continue }
+            jest = (nowa == m || IOHIDServiceClientSetProperty(u, klucz, cf(nowa))) || jest
+        }
+        return jest
     }
 
-    static func usun(z: UInt64) {
+    static func usun(z: UInt64, na: UInt64) {
         let k = klient
-        _ = zapisz(obecne(k).filter { $0[zrodlo] != z }, k)
+        sprzatnijGlobalne(k, z: z, na: na)
+        for u in klawiatury(k) {
+            let m = lista(IOHIDServiceClientCopyProperty(u, klucz))
+            let nowa = Reguly.bezMapowania(m, z: z, na: na)
+            if nowa != m { _ = IOHIDServiceClientSetProperty(u, klucz, cf(nowa)) }
+        }
+    }
+
+    /// Wcześniejsze wersje Varty zapisywały przemapowanie dla całego systemu i ono tam
+    /// zostaje (system dokłada je też każdemu nowemu urządzeniu). Zdejmujemy z tej listy
+    /// tylko swój wpis — raz, potem już go tam nie ma.
+    private static func sprzatnijGlobalne(_ k: IOHIDEventSystemClient, z: UInt64, na: UInt64) {
+        let m = lista(IOHIDEventSystemClientCopyProperty(k, klucz))
+        let nowa = Reguly.bezMapowania(m, z: z, na: na)
+        if nowa != m { _ = IOHIDEventSystemClientSetProperty(k, klucz, cf(nowa)) }
     }
 }

@@ -10,6 +10,7 @@ struct RozmieszczanieForm: View {
     @State private var edytowany: WlasnyUklad?
     @State private var nowy = false
     @State private var komunikat: String?
+    @State private var potwierdzUsuniecie = false
 
     var body: some View {
         Form {
@@ -21,7 +22,7 @@ struct RozmieszczanieForm: View {
                               systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(.orange)
                         Spacer()
-                        Button("Otwórz ustawienia…") { openSettings(AXMenuMirror.accessibilityPane) }
+                        Button("Otwórz Ustawienia systemowe…") { openSettings(AXMenuMirror.accessibilityPane) }
                     }
                 }
                 HStack {
@@ -30,7 +31,7 @@ struct RozmieszczanieForm: View {
                     Text("\(Int(model.odstep)) pt").monospacedDigit().frame(width: 44, alignment: .trailing)
                 }
                 Toggle("Kolejne naciśnięcie zmienia rozmiar połów i ćwiartek (½ → ⅔ → ⅓)", isOn: $model.cykl)
-                Toggle("Akcje także w menu aplikacji na pasku", isOn: $model.wMenuPaska)
+                Toggle("Polecenia rozmieszczania także w menu aplikacji na pasku", isOn: $model.wMenuPaska)
             } header: {
                 Text("Rozmieszczanie okien")
             } footer: {
@@ -39,12 +40,12 @@ struct RozmieszczanieForm: View {
 
             Section("Zestaw skrótów") {
                 HStack(spacing: 10) {
-                    Button("Varta (⌥⌘←/→ + ⌃⌥)") { model.uzyjZestawu(Rozmieszczanie.zestawVarta) }
+                    Button("Zestaw Varty") { model.uzyjZestawu(Rozmieszczanie.zestawVarta) }
                         .help("Główne ⌥⌘← i ⌥⌘→ przechodzą po podziałach strony ekranu, reszta na ⌃⌥")
                     Button("Jak w Spectacle (⌥⌘)") { model.uzyjZestawu(Rozmieszczanie.zestawSpectacle) }
                         .help("Domyślne skróty Spectacle")
                     Spacer()
-                    Button("Usuń wszystkie", role: .destructive) { model.wyczyscWbudowane() }
+                    Button("Usuń wszystkie skróty…", role: .destructive) { potwierdzUsuniecie = true }
                 }
             }
 
@@ -100,6 +101,12 @@ struct RozmieszczanieForm: View {
                 }
             }
         }
+        .confirmationDialog("Usunąć wszystkie skróty rozmieszczania?", isPresented: $potwierdzUsuniecie) {
+            Button("Usuń wszystkie skróty", role: .destructive) { model.wyczyscWbudowane() }
+            Button("Zostaw skróty", role: .cancel) {}
+        } message: {
+            Text("Przywrócisz je, wybierając zestaw Varty albo Spectacle. Własne układy zostają.")
+        }
         .alert("Układy okien", isPresented: Binding(get: { komunikat != nil }, set: { if !$0 { komunikat = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {
@@ -121,7 +128,7 @@ struct RozmieszczanieForm: View {
         p.allowedContentTypes = [.json]
         guard p.runModal() == .OK, let url = p.url, let d = try? Data(contentsOf: url) else { return }
         let n = model.importuj(d)
-        komunikat = n > 0 ? "Wczytano układy: \(n)." : "Ten plik nie zawiera układów okien Varty."
+        komunikat = n > 0 ? "Wczytano układy: \(n)." : "Ten plik nie zawiera układów okien Varty. Wybierz plik zapisany przyciskiem „Zapisz do pliku…”."
     }
 }
 
@@ -141,10 +148,10 @@ struct WierszAkcji<Ikona: View, Dodatki: View>: View {
                 Text(nazwa)
                 if let opis { Text(opis).font(.caption).foregroundStyle(.secondary) }
                 if let k = model.konflikt(id) {
-                    Text("Ten sam skrót ma już: \(k) — ten nie działa")
+                    Text("Ten skrót ma już „\(k)”. Tutaj nie zadziała — wybierz inny.")
                         .font(.caption).foregroundStyle(.orange)
                 } else if model.odrzucone.contains(id) {
-                    Text("Skrót zajęty przez inną aplikację")
+                    Text("Skrót zajęty przez inną aplikację — wybierz inny.")
                         .font(.caption).foregroundStyle(.red)
                 }
             }
@@ -184,15 +191,30 @@ struct MiniaturaUkladu: View {
 
 /// Naraz nagrywa się jeden skrót. Na czas nagrywania globalne skróty Varty są
 /// wstrzymane — inaczej naciśnięcie zajętej kombinacji wykonałoby jej akcję.
+///
+/// Nagrywanie kończy się też samo, gdy okno przestaje przyjmować klawisze: zamknięte
+/// Ustawienia, przejście do innej aplikacji, inne okno na wierzchu. Klawisze widać tylko
+/// w oknie Varty, więc nagrywanie nie miałoby jak się skończyć, a wstrzymane zostawały
+/// skrót menu Start, ⌘Spacja i układy okien — aż do powrotu do tego pola.
 final class Nagrywarka: ObservableObject {
     static let shared = Nagrywarka()
     @Published private(set) var aktywne: String?
     private var monitor: Any?
+    private var obserwatory: [NSObjectProtocol] = []
 
     func zacznij(_ id: String) {
         zatrzymaj()
         aktywne = id
         SkrotyGlobalne.shared.wstrzymaj()
+        let nc = NotificationCenter.default
+        let koniec: (Notification) -> Void = { [weak self] _ in self?.zatrzymaj() }
+        obserwatory.append(nc.addObserver(forName: NSApplication.didResignActiveNotification,
+                                          object: nil, queue: .main, using: koniec))
+        if let okno = NSApp.keyWindow {
+            // Utrata klawiatury obejmuje też zamknięcie okna.
+            obserwatory.append(nc.addObserver(forName: NSWindow.didResignKeyNotification,
+                                              object: okno, queue: .main, using: koniec))
+        }
         monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
             guard let self, let id = self.aktywne else { return e }
             let bezModyfikatorow = e.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty
@@ -214,6 +236,8 @@ final class Nagrywarka: ObservableObject {
     func zatrzymaj() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
+        obserwatory.forEach { NotificationCenter.default.removeObserver($0) }
+        obserwatory = []
         if aktywne != nil { aktywne = nil }
         SkrotyGlobalne.shared.wznow()
     }
@@ -265,6 +289,8 @@ struct EdytorUkladu: View {
         return f.width / max(1, f.height)
     }
 
+    /// Układ ma zawsze co najmniej jeden krok — pilnują tego `importuj` i wczytanie
+    /// ustawień (`Geometria.krokiZPliku`); pusty dawałby tu indeks -1.
     private var biezacy: Binding<Prostokat> {
         Binding(get: { uklad.kroki[min(krok, uklad.kroki.count - 1)] },
                 set: { uklad.kroki[min(krok, uklad.kroki.count - 1)] = $0.poprawiony })
@@ -318,7 +344,7 @@ struct EdytorUkladu: View {
                     krok += 1
                 } label: { Image(systemName: "plus") }
                 .help("Dodaj krok — kolejne naciśnięcie skrótu przejdzie do niego")
-                .disabled(uklad.kroki.count >= 8)
+                .disabled(uklad.kroki.count >= Geometria.maksKrokow)
                 Button {
                     uklad.kroki.remove(at: krok)
                     krok = max(0, krok - 1)
@@ -337,7 +363,7 @@ struct EdytorUkladu: View {
                 Text("Skrót")
                 PoleSkrotu(id: uklad.id.uuidString)
                 if let k = model.konflikt(uklad.id.uuidString) {
-                    Text("ten sam co: \(k)").font(.caption).foregroundStyle(.orange)
+                    Text("Ten sam skrót co „\(k)”").font(.caption).foregroundStyle(.orange)
                 }
                 Spacer()
                 Button("Anuluj", role: .cancel) {

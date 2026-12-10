@@ -77,8 +77,11 @@ final class ModelWyszukiwania: ObservableObject {
             self.biezace = nil
             switch powod {
             case .limit: self.komunikat = "Zatrzymano po \(Przeszukiwanie.maksTrafien) trafieniach — zawęź tekst, folder albo maskę plików."
-            case .przerwane: self.komunikat = "Przerwano."
-            case .gotowe: if s.trafienia == 0 { self.komunikat = "Nic nie znaleziono." }
+            case .przerwane: self.komunikat = "Wyszukiwanie zatrzymane."
+            case .gotowe: if s.trafienia == 0 {
+                self.komunikat = "Nic nie znaleziono. Sprawdź pisownię, wyłącz „Wielkość liter” albo „Całe wyrazy”, "
+                    + "albo wybierz „Wszystkie pliki”."
+            }
             }
         })
     }
@@ -87,33 +90,6 @@ final class ModelWyszukiwania: ObservableObject {
         biezace?.anuluj()
         biezace = nil
         trwa = false
-    }
-}
-
-/// Diagnostyka bez klikania: rozgłoszenie `pl.mateusz.varta.test.grep` z „folder|tekst"
-/// w `object` przeszukuje w procesie Varty (z jej zgodami i zapisanymi opcjami)
-/// i zapisuje wynik w dzienniku. Tylko odczyt.
-enum DiagnostykaWyszukiwania {
-    private static let dziennik = Logger(subsystem: "pl.mateusz.varta", category: "grep")
-
-    static func zainstaluj() {
-        DistributedNotificationCenter.default().addObserver(
-            forName: .init("pl.mateusz.varta.test.grep"), object: nil, queue: .main
-        ) { n in
-            guard let s = n.object as? String, let kreska = s.firstIndex(of: "|") else { return }
-            var o = OknoWyszukiwania.shared.model.opcje
-            o.tekst = String(s[s.index(after: kreska)...])
-            let folder = URL(fileURLWithPath: String(s[..<kreska]))
-            guard let d = try? Dopasowanie(o) else { dziennik.notice("test: złe zapytanie"); return }
-            var pliki: [String] = []
-            dziennik.notice("test start: \(folder.path, privacy: .public) „\(o.tekst, privacy: .public)” ocr=\(o.ocrSkanow) dok=\(o.dokumenty) maxMB=\(o.maxMB)")
-            Przeszukiwanie().start(folder: folder, opcje: o, dopasowanie: d, porcja: { w, s in
-                pliki += w.map(\.url.path)
-                if !w.isEmpty { dziennik.notice("test porcja: \(w.map(\.url.lastPathComponent).joined(separator: " | "), privacy: .public) [przejrzane \(s.przejrzane), OCR \(s.rozpoznane)]") }
-            }, koniec: { s, p in
-                dziennik.notice("test koniec (\(String(describing: p), privacy: .public)): plików \(s.przejrzane), trafień \(s.trafienia) w \(s.plikiZTrafieniami), OCR \(s.rozpoznane), \(String(format: "%.1f", s.czas), privacy: .public) s")
-            })
-        }
     }
 }
 

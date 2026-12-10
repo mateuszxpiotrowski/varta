@@ -63,7 +63,16 @@ final class CursorStore: ObservableObject {
     @Published private(set) var config = CursorConfig()
     @Published private(set) var assets: [String: CursorAsset] = [:]
     @Published var status = ""
-    @Published var errorMessage: String?
+    /// Błąd do pokazania w oknie: tytuł mówi, co się nie udało, treść — dlaczego i co zrobić.
+    /// Osobno, nie w jednym napisie: nazwa pliku z Findera potrafi zawierać dwukropek
+    /// („Zestaw/ 2.cape” to na dysku „Zestaw: 2.cape”), więc cięcie po „: ” trafiało w nią.
+    struct Blad: Equatable {
+        let tytul: String
+        let tresc: String
+        init(_ tytul: String, _ tresc: String = "") { self.tytul = tytul; self.tresc = tresc }
+    }
+
+    @Published var errorMessage: Blad?
     @Published private(set) var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     private let directory: URL
@@ -107,14 +116,14 @@ final class CursorStore: ObservableObject {
             save()
             apply(ids)
         } catch {
-            errorMessage = "Nie udało się wczytać „\(url.lastPathComponent)”: \(error.localizedDescription)"
+            errorMessage = Blad("Nie udało się wczytać „\(url.lastPathComponent)”", error.localizedDescription)
         }
     }
 
     /// Ustawia jeden z przykładowych kursorów rysowanych przez aplikację.
     func assign(builtIn builtInCursor: BuiltInCursor, to ids: [String]) {
         guard let asset = BuiltInLibrary.asset(builtInCursor.id) else {
-            errorMessage = "Nie udało się przygotować kursora „\(builtInCursor.name)”."
+            errorMessage = Blad("Nie udało się przygotować kursora „\(builtInCursor.name)”")
             return
         }
         for id in ids {
@@ -232,7 +241,7 @@ final class CursorStore: ObservableObject {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
         } catch {
-            errorMessage = "Nie udało się zmienić uruchamiania przy logowaniu: \(error.localizedDescription)"
+            errorMessage = Blad("Nie udało się zmienić uruchamiania przy logowaniu", error.localizedDescription)
         }
         launchAtLogin = SMAppService.mainApp.status == .enabled
     }
@@ -257,7 +266,8 @@ final class CursorStore: ObservableObject {
                 changed.append(cursor.identifier)
             }
             guard !changed.isEmpty else {
-                errorMessage = "W pliku „\(url.lastPathComponent)” nie ma kursorów, które macOS pozwala podmienić."
+                errorMessage = Blad("Nie udało się wczytać „\(url.lastPathComponent)”",
+                                    "W tym pliku nie ma kursorów, które macOS pozwala podmienić.")
                 try? FileManager.default.removeItem(at: directory.appendingPathComponent(fileName))
                 return
             }
@@ -265,7 +275,7 @@ final class CursorStore: ObservableObject {
             apply(changed)
             status = "Wczytano zestaw „\(cape.name)”: \(changed.count) kursorów."
         } catch {
-            errorMessage = "Nie udało się wczytać „\(url.lastPathComponent)”: \(error.localizedDescription)"
+            errorMessage = Blad("Nie udało się wczytać „\(url.lastPathComponent)”", error.localizedDescription)
         }
     }
 
@@ -287,7 +297,8 @@ final class CursorStore: ObservableObject {
             try encoder.encode(pack).write(to: url, options: .atomic)
             status = "Zapisano zestaw do „\(url.lastPathComponent)”."
         } catch {
-            errorMessage = "Nie udało się zapisać: \(error.localizedDescription)"
+            errorMessage = Blad("Nie udało się zapisać zestawu",
+                                "\(error.localizedDescription) Wybierz inny folder i spróbuj ponownie.")
         }
     }
 
@@ -312,14 +323,15 @@ final class CursorStore: ObservableObject {
                 changed.append(id)
             }
             guard !changed.isEmpty else {
-                errorMessage = "Plik „\(url.lastPathComponent)” nie zawiera kursorów, które umiemy wczytać."
+                errorMessage = Blad("Varta nie rozpoznaje kursorów w pliku „\(url.lastPathComponent)”",
+                                    "Obsługuje zestawy Varty, pliki .cape oraz pojedyncze .cur, .ani i obrazy.")
                 return
             }
             save()
             apply(changed)
             status = "Wczytano zestaw „\(pack.name)”: \(changed.count) kursorów."
         } catch {
-            errorMessage = "Nie udało się wczytać „\(url.lastPathComponent)”: \(error.localizedDescription)"
+            errorMessage = Blad("Nie udało się wczytać „\(url.lastPathComponent)”", error.localizedDescription)
         }
     }
 
@@ -374,7 +386,7 @@ final class CursorStore: ObservableObject {
                     try CursorAPI.register(name: name, cursor: original)
                     restoredAny = true
                 } catch {
-                    errorMessage = error.localizedDescription
+                    errorMessage = Blad("Nie udało się przywrócić kursorów macOS", error.localizedDescription)
                     return
                 }
             }
@@ -423,7 +435,7 @@ final class CursorStore: ObservableObject {
                 }
                 applied += 1
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = Blad("Nie udało się ustawić kursora", error.localizedDescription)
                 return
             }
         }
@@ -450,7 +462,7 @@ final class CursorStore: ObservableObject {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(config).write(to: configURL, options: .atomic)
         } catch {
-            errorMessage = "Nie udało się zapisać ustawień: \(error.localizedDescription)"
+            errorMessage = Blad("Nie udało się zapisać ustawień", error.localizedDescription)
         }
         removeUnusedFiles()
     }

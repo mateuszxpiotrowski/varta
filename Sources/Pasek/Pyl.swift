@@ -39,6 +39,21 @@ struct KlatkaDrobiny: Equatable {
 enum Pyl {
     /// Komórka siatki w punktach — ikona 28 pt daje 28×28 drobin (na Retinie po 2×2 piksele).
     static let bok: CGFloat = 1
+    /// Najwięcej drobin na jeden obraz. Karta podglądu (ok. 170×130 pt) przy komórce 1 pt
+    /// dałaby ponad 20 tysięcy kwadratów do narysowania 60 razy na sekundę.
+    static let najwiecejDrobin: CGFloat = 2500
+
+    /// Komórka dla obrazu danej wielkości: 1 pt dla ikon, większa dla dużych obrazów,
+    /// tak żeby drobin było najwyżej `najwiecejDrobin`.
+    static func bok(dla rozmiar: CGSize) -> CGFloat {
+        max(bok, (rozmiar.width * rozmiar.height / najwiecejDrobin).squareRoot())
+    }
+    /// Liczba kolumn i rzędów drobin dla obrazu: w górę, żeby siatka przykryła go całego.
+    /// Drobna nadwyżka z rachunku zmiennoprzecinkowego (54,0000001) nie dokłada kolumny.
+    static func siatka(dla rozmiar: CGSize, bok: CGFloat) -> (szer: Int, wys: Int) {
+        func ile(_ dlugosc: CGFloat) -> Int { max(1, Int((dlugosc / bok - 0.001).rounded(.up))) }
+        return (ile(rozmiar.width), ile(rozmiar.height))
+    }
     /// Ile trwa przejście frontu rozpadu przez całą ikonę.
     static let czasFrontu = 0.6
     /// Losowe opóźnienie pojedynczej drobiny — poszarpana krawędź zamiast prostej linii.

@@ -162,6 +162,9 @@ enum WindowList {
     private static func windows(pid: pid_t, surowe: [Raw]) -> [WindowInfo] {
         var ax = AXMenuMirror.shared.axWindows(pid: pid)
         let ekrany = ekranyCGzTla
+        // Dla okien poza ekranem: czy leżą na jakimś biurku (schowane przez aplikację — nie).
+        var biurko: [CGWindowID: Bool] = [:]
+        for r in surowe where !r.onscreen { biurko[r.id] = PrywatneAPI.naBiurku(r.id) }
         // Okna poza bieżącym biurkiem, których Dostępność nie pokazała, a które wyglądają
         // na prawdziwe: mają tytuł albo są wielkości ekranu (pełny ekran). Ich elementy
         // dociągamy osobno — bez nich nie da się do nich przełączyć ani ich nazwać.
@@ -169,6 +172,8 @@ enum WindowList {
             let znaneNumery = Set(ax.compactMap(\.id))
             let doSzukania = Set(surowe.filter { r in
                 guard !r.onscreen, !znaneNumery.contains(r.id) else { return false }
+                // Schowanych przez aplikację nie szukamy — to nie są okna dla użytkownika.
+                if biurko[r.id] == false { return false }
                 if !r.name.isEmpty { return true }
                 guard let e = Reguly.ekranOkna(r.frame, ekrany: ekrany) else { return false }
                 return Reguly.kandydatNaPelnyEkran(okno: r.frame, ekran: e)
@@ -186,24 +191,32 @@ enum WindowList {
                 ?? ax.first { $0.id == nil && Reguly.taSamaRamka($0.frame, r.frame) }
             guard Reguly.oknoPrawdziwe(naEkranie: r.onscreen, tytul: r.name,
                                        znaneAX: dopasowane != nil,
-                                       axOdpowiedzialo: !ax.isEmpty) else { continue }
+                                       axOdpowiedzialo: !ax.isEmpty,
+                                       naBiurku: biurko[r.id],
+                                       zminimalizowane: dopasowane?.minimized ?? false) else { continue }
             let tytul = Reguly.tytulOkna(cg: r.name, ax: dopasowane?.title ?? "",
                                          numer: out.count + 1)
+            let pelny = dopasowane?.pelnyEkran
+                ?? Reguly.ekranOkna(r.frame, ekrany: ekrany).map {
+                    Reguly.kandydatNaPelnyEkran(okno: r.frame, ekran: $0)
+                } ?? false
+            // Okno poza ekranem to nie to samo co zminimalizowane: leży też na innym biurku
+            // albo na pełnym ekranie. Traktowane jak zminimalizowane traciło miniaturę i nie
+            // dawało się do niego przełączyć. Gdy Dostępność odpowiedziała, a okna nie zna,
+            // nie jest zminimalizowane (te zna zawsze); gdy nie odpowiedziała — rozstrzyga
+            // biurko i wymiary okna.
+            let zminimalizowane = dopasowane?.minimized
+                ?? (ax.isEmpty
+                    ? Reguly.zminimalizowaneBezAX(naEkranie: r.onscreen, pelnyEkran: pelny,
+                                                   naInnymBiurku: r.onscreen ? false : PrywatneAPI.naInnymBiurku(r.id))
+                    : false)
             out.append(WindowInfo(id: r.id,
                                   title: tytul,
-                                  // Okno poza ekranem to nie to samo co zminimalizowane:
-                                  // leży też na innym biurku albo na pełnym ekranie. Traktowane
-                                  // jak zminimalizowane traciło miniaturę, choć ma co pokazać.
-                                  // Bez Dostępności nie ma czego zapytać — zostaje stara
-                                  // reguła „poza ekranem = zminimalizowane".
-                                  minimized: dopasowane?.minimized ?? (ax.isEmpty ? !r.onscreen : false),
+                                  minimized: zminimalizowane,
                                   frame: r.frame,
                                   element: dopasowane?.element,
                                   naEkranie: r.onscreen,
-                                  pelnyEkran: dopasowane?.pelnyEkran
-                                      ?? Reguly.ekranOkna(r.frame, ekrany: ekrany).map {
-                                          Reguly.kandydatNaPelnyEkran(okno: r.frame, ekran: $0)
-                                      } ?? false))
+                                  pelnyEkran: pelny))
         }
         return out
     }
@@ -345,7 +358,7 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
             // tylko pokaż skrót do ustawień, żeby przycisk nie był martwy.
             if askedThisLaunch {
                 let m = NSMenu()
-                m.addItem(ActionItem("Brak zgody na Dostępność – otwórz ustawienia…", symbol: "lock") {
+                m.addItem(ActionItem("Nadaj zgodę na Dostępność…", symbol: "lock") {
                     openSettings(Self.accessibilityPane)
                 })
                 popUpAboveBar(m, x: x)
@@ -443,6 +456,29 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
         DispatchQueue.global(qos: .userInitiated).async {
             guard let przycisk = axElement(el, kAXCloseButtonAttribute) else { return }
             AXUIElementPerformAction(przycisk, kAXPressAction as CFString)
+            var pid: pid_t = 0
+            if AXUIElementGetPid(el, &pid) == .success { zakonczJesliBezOkien(pid: pid) }
+        }
+    }
+
+    /// Jak w Windows: zamknięcie z podglądu OSTATNIEGO okna zamyka aplikację, więc jej
+    /// ikona znika z paska. W macOS Safari, Podgląd czy TextEdit zostają bez okien
+    /// uruchomione — i ikona zostawała na pasku, choć użytkownik „zamknął aplikację".
+    ///
+    /// Sprawdzamy po chwili i kilka razy: okno znika z animacją. Gdy aplikacja zapytała
+    /// o zapisanie zmian, okno wciąż jest — wtedy nic nie robimy; tak samo, gdy zostało
+    /// jakiekolwiek inne okno (także na innym biurku). Finder zawsze działa, a Varty
+    /// nie zamykamy z jej własnego podglądu.
+    private static func zakonczJesliBezOkien(pid: pid_t, proba: Int = 0) {
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.6) {
+            guard let app = NSRunningApplication(processIdentifier: pid), !app.isTerminated,
+                  app.bundleIdentifier != Config.finderBundleID, pid != getpid() else { return }
+            if WindowList.windows(pid: pid).isEmpty {
+                dziennikPaska.notice("zamknięto ostatnie okno z podglądu — zamykam \(app.localizedName ?? "?", privacy: .public)")
+                DispatchQueue.main.async { app.terminate() }
+            } else if proba < 2 {
+                zakonczJesliBezOkien(pid: pid, proba: proba + 1)
+            }
         }
     }
 

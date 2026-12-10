@@ -102,7 +102,7 @@ enum Uklady {
                   kroki: [.init(dt, 0, t, 1), .init(t, 0, t, 1), .init(0, 0, t, 1)],
                   symbol: "arrow.left.to.line"),
 
-        AkcjaOkna("maksymalizuj", "Cały ekran (bez trybu pełnoekranowego)", "Rozmiar i położenie",
+        AkcjaOkna("maksymalizuj", "Maksymalizuj (bez pełnego ekranu)", "Rozmiar i położenie",
                   kroki: [.init(0, 0, 1, 1)]),
         AkcjaOkna("prawieCaly", "Prawie cały ekran", "Rozmiar i położenie",
                   kroki: [.init(0.05, 0.05, 0.9, 0.9)]),
@@ -110,9 +110,9 @@ enum Uklady {
                   symbol: "dot.squareshape"),
         AkcjaOkna("maksWysokosc", "Pełna wysokość", "Rozmiar i położenie", specjalna: .maksWysokosc,
                   symbol: "arrow.up.and.down"),
-        AkcjaOkna("wieksze", "Większe", "Rozmiar i położenie", specjalna: .wieksze,
+        AkcjaOkna("wieksze", "Powiększ", "Rozmiar i położenie", specjalna: .wieksze,
                   symbol: "plus.magnifyingglass"),
-        AkcjaOkna("mniejsze", "Mniejsze", "Rozmiar i położenie", specjalna: .mniejsze,
+        AkcjaOkna("mniejsze", "Zmniejsz", "Rozmiar i położenie", specjalna: .mniejsze,
                   symbol: "minus.magnifyingglass"),
 
         AkcjaOkna("nastepnyEkran", "Na następny monitor", "Monitory", specjalna: .nastepnyEkran,
@@ -128,6 +128,28 @@ enum Uklady {
 }
 
 enum Geometria {
+    /// Najwięcej kroków w jednym układzie (edytor nie pozwala dodać więcej).
+    static let maksKrokow = 8
+
+    /// Kroki układu wczytanego z pliku: poprawione, najwyżej `maksKrokow`. `nil` — układ
+    /// bez kroków, którego edytor nie potrafi pokazać (wywracał Vartę); taki odpada.
+    static func krokiZPliku(_ kroki: [Prostokat]) -> [Prostokat]? {
+        guard !kroki.isEmpty else { return nil }
+        return kroki.prefix(maksKrokow).map(\.poprawiony)
+    }
+
+    /// Obszar roboczy ekranu we współrzędnych AppKitu (y w górę) bez paska Varty.
+    /// `visibleFrame` odejmuje tylko Docka, a ten rezerwuje miejsce wyłącznie na swoim
+    /// ekranie — na pozostałych okno przyklejone do dołu wchodziło pod pasek Varty.
+    /// `wysokoscPaska` — `nil`, gdy na tym ekranie paska nie ma.
+    static func bezPaska(widoczny: CGRect, ekran: CGRect, wysokoscPaska: CGFloat?) -> CGRect {
+        guard let h = wysokoscPaska else { return widoczny }
+        let gornaKrawedzPaska = ekran.minY + h
+        guard widoczny.minY < gornaKrawedzPaska else { return widoczny }
+        return CGRect(x: widoczny.minX, y: gornaKrawedzPaska, width: widoczny.width,
+                      height: max(0, widoczny.maxY - gornaKrawedzPaska))
+    }
+
     /// Ramka okna dla układu w obszarze roboczym. Odstęp jest na krawędziach ekranu
     /// pełny, a między oknami dzielony na pół — dwa okna obok siebie mają między sobą
     /// dokładnie jeden odstęp, tak samo jak od krawędzi.

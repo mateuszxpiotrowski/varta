@@ -184,27 +184,56 @@ struct RadialMenuView: View {
             }
             center
         }
-        .shadow(color: .black.opacity(0.25), radius: 12, y: 4)
+        // Bez cienia: okno koła jest dokładnie wielkości koła, więc cień wychodzący poza
+        // nie urywał się prostą krawędzią okna.
         .scaleEffect(shown ? 1 : 0.82)
         .opacity(shown ? 1 : 0)
         .animation(.easeOut(duration: RadialMenuController.appearDuration), value: shown)
         .onAppear { shown = true }
     }
 
+    /// Szerokość przerwy między wycinkami — taka sama przy środku i przy krawędzi koła.
+    static let przerwa: CGFloat = 8
+
     /// Wycinek pierścienia. Kąty SwiftUI rosną zgodnie z ruchem wskazówek, 0° jest w prawo,
     /// więc pierwszą pozycję przesuwamy o −90°, żeby wypadła na górze.
+    ///
+    /// Boki wycinka to odcinki równoległe do promienia na granicy sektorów, odsunięte od
+    /// niego o pół przerwy. Wcześniej wycinek był skracany o stały kąt, a stały kąt daje
+    /// przerwę rosnącą ku krawędzi koła — sąsiednie boki rozchodziły się w klin.
     private func sector(_ index: Int) -> Path {
         let count = max(controller.items.count, 1)
-        let span = 360.0 / Double(count)
-        let gap = min(5.0, span * 0.06)
-        let middle = Double(index) * span - 90
-        let start = Angle(degrees: middle - span / 2 + gap)
-        let end = Angle(degrees: middle + span / 2 - gap)
         let origin = CGPoint(x: radius, y: radius)
-
+        let zewnetrzny = Double(radius - 4)
+        let wewnetrzny = Double(hole + 10)
         var path = Path()
-        path.addArc(center: origin, radius: radius - 4, startAngle: start, endAngle: end, clockwise: false)
-        path.addArc(center: origin, radius: hole + 10, startAngle: end, endAngle: start, clockwise: true)
+        guard count > 1 else {
+            // Jedna pozycja: pełny pierścień, bez przerwy.
+            path.addArc(center: origin, radius: zewnetrzny, startAngle: .degrees(0), endAngle: .degrees(360), clockwise: false)
+            path.addArc(center: origin, radius: wewnetrzny, startAngle: .degrees(360), endAngle: .degrees(0), clockwise: true)
+            return path
+        }
+        let span = 2 * Double.pi / Double(count)
+        let middle = Double(index) * span - Double.pi / 2
+        let polowa = Double(Self.przerwa) / 2
+        // Punkt na okręgu o promieniu r, który leży na boku odsuniętym o pół przerwy:
+        // kąt granicy przesunięty o asin(pół przerwy / r) w stronę środka wycinka.
+        func rog(_ r: Double, _ granica: Double, _ wStrone: Double) -> (CGPoint, Double) {
+            let kat = granica + wStrone * asin(polowa / r)
+            return (CGPoint(x: origin.x + r * cos(kat), y: origin.y + r * sin(kat)), kat)
+        }
+        let (wew1, katWew1) = rog(wewnetrzny, middle - span / 2, 1)
+        let (zew1, katZew1) = rog(zewnetrzny, middle - span / 2, 1)
+        let (wew2, katWew2) = rog(wewnetrzny, middle + span / 2, -1)
+        let (_, katZew2) = rog(zewnetrzny, middle + span / 2, -1)
+
+        path.move(to: wew1)
+        path.addLine(to: zew1)
+        path.addArc(center: origin, radius: zewnetrzny, startAngle: .radians(katZew1),
+                    endAngle: .radians(katZew2), clockwise: false)
+        path.addLine(to: wew2)
+        path.addArc(center: origin, radius: wewnetrzny, startAngle: .radians(katWew2),
+                    endAngle: .radians(katWew1), clockwise: true)
         path.closeSubpath()
         return path
     }

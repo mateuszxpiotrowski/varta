@@ -19,6 +19,19 @@ func plikiTests() {
                     ["notatki do raportu.txt", "raport kwartalny.xlsx", "raport.pdf", "stary raport.docx"])
     }
 
+    Check.suite("Pliki: co pomijać") {
+        let dom = "/Users/x"
+        Check.that("plik z iCloud Drive zostaje",
+                   !WyszukiwaniePlikow.pominiety(dom + "/Library/Mobile Documents/com~apple~CloudDocs/Umowa.pdf"))
+        Check.that("folder aplikacji w iCloud (Pages) zostaje",
+                   !WyszukiwaniePlikow.pominiety(dom + "/Library/Mobile Documents/iCloud~com~apple~Pages/Documents/Plan.pages"))
+        Check.that("kosz iCloud odpada",
+                   WyszukiwaniePlikow.pominiety(dom + "/Library/Mobile Documents/com~apple~CloudDocs/.Trash/stary.pdf"))
+        Check.that("reszta biblioteki odpada", WyszukiwaniePlikow.pominiety(dom + "/Library/Caches/x/plik.txt"))
+        Check.that("ukryty folder odpada", WyszukiwaniePlikow.pominiety(dom + "/.config/plik.txt"))
+        Check.that("zwykły dokument zostaje", !WyszukiwaniePlikow.pominiety(dom + "/Documents/Raport.docx"))
+    }
+
     Check.suite("Pliki: zapytanie do Spotlight nie wywraca Varty") {
         // Jednowyrazowe zapytanie (np. „raport") przez NSPredicate(format:) rzucało wyjątek
         // w NSMetadataQuery i zamykało Vartę. Teraz każde ma dać poprawny predykat.

@@ -114,7 +114,10 @@ struct Dopasowanie {
         let wzor = upraszczaj ? Self.uprosc(tekst) : tekst
         var cialo = o.regex ? wzor : NSRegularExpression.escapedPattern(for: wzor)
         if o.caleWyrazy { cialo = "\\b(?:" + cialo + ")\\b" }
-        var opcje: NSRegularExpression.Options = []
+        // ^ i $ jak w grep: początek i koniec każdego wiersza. Bez tego sprawdzenie „czy
+        // w ogóle" na całym pliku widziało ^ tylko na początku pliku i odrzucało pliki,
+        // w których pasował dopiero któryś dalszy wiersz.
+        var opcje: NSRegularExpression.Options = [.anchorsMatchLines]
         if !o.wielkoscLiter { opcje.insert(.caseInsensitive) }
         do {
             wyrazenie = try NSRegularExpression(pattern: cialo, options: opcje)
@@ -467,14 +470,25 @@ enum OCR {
     }
 
     /// Strony renderowane w 2× — w 1× OCR gubił drobny druk (np. „5G Bardziej" w umowie).
+    /// `nil`, gdy choć jedna strona się nie udała: wynik trafia do pamięci na dysku na stałe,
+    /// więc pusty albo niepełny tekst ukryłby skan przed każdym kolejnym szukaniem.
+    /// Bez zapisu — następne szukanie spróbuje jeszcze raz.
     static func rozpoznajPDF(_ pdf: PDFDocument) -> String? {
-        var strony: [String] = []
-        for i in 0..<pdf.pageCount {
-            guard let p = pdf.page(at: i) else { continue }
+        rozpoznajStrony(pdf.pageCount) { i in
+            guard let p = pdf.page(at: i) else { return nil }
             let r = p.bounds(for: .mediaBox)
             let obraz = p.thumbnail(of: CGSize(width: r.width * 2, height: r.height * 2), for: .mediaBox)
-            guard let cg = obraz.cgImage(forProposedRect: nil, context: nil, hints: nil) else { continue }
-            strony.append(rozpoznaj(cg) ?? "")
+            guard let cg = obraz.cgImage(forProposedRect: nil, context: nil, hints: nil) else { return nil }
+            return rozpoznaj(cg)
+        }
+    }
+
+    /// Tekst kolejnych stron albo `nil`, gdy którakolwiek zawiodła (`strona` dała `nil`).
+    static func rozpoznajStrony(_ liczba: Int, _ strona: (Int) -> String?) -> String? {
+        var strony: [String] = []
+        for i in 0..<liczba {
+            guard let t = strona(i) else { return nil }
+            strony.append(t)
         }
         return strony.joined(separator: "\n")
     }

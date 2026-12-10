@@ -89,28 +89,6 @@ final class VolumeSliderItem: NSMenuItem {
     }
 }
 
-/// Miesiąc w menu pod zegarem – zamiast odpalania aplikacji Kalendarz.
-final class CalendarItem: NSMenuItem {
-    init() {
-        super.init(title: "", action: nil, keyEquivalent: "")
-        let picker = NSDatePicker(frame: NSRect(x: 10, y: 8, width: 220, height: 148))
-        picker.datePickerStyle = .clockAndCalendar
-        picker.datePickerElements = [.yearMonthDay]
-        picker.datePickerMode = .single
-        picker.dateValue = Date()
-        picker.isBezeled = false
-        picker.isBordered = false
-        picker.drawsBackground = false
-        // Włączony, bo wyłączony rysuje się przygaszony; wartości nikt nie czyta,
-        // więc służy tylko do przeglądania miesięcy.
-        let v = NSView(frame: NSRect(x: 0, y: 0, width: 240, height: 164))
-        v.addSubview(picker)
-        self.view = v
-    }
-
-    required init(coder: NSCoder) { fatalError("not supported") }
-}
-
 enum Power {
     private static let queue = DispatchQueue(label: "pl.mateusz.varta.power", qos: .userInitiated)
 
@@ -160,4 +138,11 @@ enum Power {
         UserDefaults.standard.set(false, forKey: "dockJakoRezerwacja")
         Integracja.wylacz { NSApp.terminate(nil) }
     }
+}
+
+/// „Ogranicz ruch" z Ustawień systemowych → Dostępność → Wyświetlacz. Varta słucha go
+/// wszędzie, gdzie coś się rusza: grono podglądu, karuzela ⌘Tab, pył przy znikaniu
+/// i wysuwanie paneli (zamiast wysuwania — przenikanie).
+enum OgraniczonyRuch {
+    static var wlaczony: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }

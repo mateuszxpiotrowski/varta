@@ -79,8 +79,14 @@ final class Wykonawca {
     /// Obszary robocze ekranów (bez paska menu i miejsca na pasek Varty) we współrzędnych
     /// Dostępności. Czytane na głównym wątku, bo NSScreen.
     private static func obszaryRobocze() -> [CGRect] {
-        let h = barScreenFrame.height
-        return NSScreen.screens.map { Reguly.ramkaCG($0.visibleFrame, wysokoscGlownego: h) }
+        let glowny = barScreenFrame
+        let wszystkie = Settings.shared.allScreens
+        return NSScreen.screens.map { s in
+            // Pasek stoi na ekranie głównym, a z „Pasek na wszystkich monitorach" — na każdym.
+            let pasek: CGFloat? = s.frame == glowny || wszystkie ? Config.barHeight : nil
+            let v = Geometria.bezPaska(widoczny: s.visibleFrame, ekran: s.frame, wysokoscPaska: pasek)
+            return Reguly.ramkaCG(v, wysokoscGlownego: glowny.height)
+        }
     }
 
     /// Znajduje aktywne okno, liczy nową ramkę i ją ustawia. `oblicz` dostaje okno, jego

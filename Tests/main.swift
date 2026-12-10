@@ -10,5 +10,12 @@ MainActor.assumeIsolated {
     plikiTests()
     wyszukiwanieTests()
     pylTests()
+    ostatnieTests()
+    przelacznikTests()
+    gronoTests()
+    nieUsypiajTests()
+    kalendarzTests()
+    terminyTests()
+    rozmowyTests()
     Check.finish()
 }

@@ -28,6 +28,7 @@ enum PrywatneAPI {
     private typealias PsnFn = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
     private typealias ConnFn = @convention(c) () -> UInt32
     private typealias CaptureFn = @convention(c) (UInt32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32) -> Unmanaged<CFArray>?
+    private typealias SpacesFn = @convention(c) (UInt32, Int32, CFArray) -> Unmanaged<CFArray>?
 
     private static let getWindow = symbol("_AXUIElementGetWindow", GetWindowFn.self)
     private static let remoteToken = symbol("_AXUIElementCreateWithRemoteToken", RemoteTokenFn.self)
@@ -36,6 +37,30 @@ enum PrywatneAPI {
     private static let psnForPid = symbol("GetProcessForPID", PsnFn.self)
     private static let mainConnection = symbol("SLSMainConnectionID", ConnFn.self)
     private static let capture = symbol("SLSHWCaptureWindowList", CaptureFn.self)
+    private static let biurkaOkien = symbol("SLSCopySpacesForWindows", SpacesFn.self)
+
+    // MARK: Okna schowane przez aplikację
+
+    /// Czy okno leży na jakimkolwiek biurku. Okno schowane przez aplikację (Electron
+    /// trzyma tak gotowe, niewidoczne okna) nie leży na żadnym — a w CGWindowList
+    /// wygląda tak samo jak okno na innym biurku: jest „poza ekranem" i ma tytuł.
+    /// `nil` — funkcji systemowej zabrakło.
+    static func naBiurku(_ id: CGWindowID) -> Bool? {
+        guard let mainConnection, let biurkaOkien else { return nil }
+        let lista = biurkaOkien(mainConnection(), 7, [NSNumber(value: id)] as CFArray)?   // 7 = wszystkie biurka
+            .takeRetainedValue() as? [NSNumber]
+        return !(lista ?? []).isEmpty
+    }
+
+    /// Czy okno leży na biurku innym niż bieżące (maska 6: inne biurka użytkownika). Okno
+    /// zminimalizowane leży dla systemu na biurku, z którego zjechało — na bieżącym nie
+    /// trafia tu nigdy. `nil` — funkcji systemowej zabrakło.
+    static func naInnymBiurku(_ id: CGWindowID) -> Bool? {
+        guard let mainConnection, let biurkaOkien else { return nil }
+        let lista = biurkaOkien(mainConnection(), 6, [NSNumber(value: id)] as CFArray)?
+            .takeRetainedValue() as? [NSNumber]
+        return !(lista ?? []).isEmpty
+    }
 
     // MARK: Numer okna z elementu Dostępności
 

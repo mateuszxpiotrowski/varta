@@ -46,6 +46,7 @@ struct HoverBox<Content: View>: View {
 struct BarIconButton: View {
     let systemName: String
     let help: String
+    var width: CGFloat = 44
     var height: CGFloat = 40
     let action: () -> Void
 
@@ -54,7 +55,7 @@ struct BarIconButton: View {
             Image(systemName: systemName)
                 .font(.system(size: 18, weight: .medium))
                 .foregroundStyle(.primary)
-                .frame(width: 44, height: height)
+                .frame(width: width, height: height)
         }
         .onTapGesture(perform: action)
         .help(help)
@@ -64,9 +65,27 @@ struct BarIconButton: View {
 struct TaskButton: View {
     let item: TaskItem
     @ObservedObject var model: AppModel
-    var width: CGFloat = 44
-    var height: CGFloat = 42
+    var width: CGFloat
+    var height: CGFloat
     @State private var celDropu = false
+    /// Ostatnie dokumenty TEJ aplikacji — wczytanie listy innej nie przerysowuje tego przycisku.
+    @ObservedObject private var ostatnie: ListaDokumentow
+    /// Lista wczytuje się dopiero po chwili nad ikoną: przeciągnięcie kursora wzdłuż paska
+    /// nie zleca zapytania Spotlight dla każdej mijanej aplikacji.
+    @State private var wczytanieOstatnich: DispatchWorkItem?
+
+    init(item: TaskItem, model: AppModel, width: CGFloat = 44, height: CGFloat = 42) {
+        self.item = item
+        _model = ObservedObject(wrappedValue: model)
+        self.width = width
+        self.height = height
+        let pakiet = item.app?.bundleURL ?? item.url
+        _ostatnie = ObservedObject(wrappedValue: pakiet.map { OstatnieDokumenty.shared.lista($0) } ?? .pusta)
+    }
+
+    /// Pakiet aplikacji — z niego lista ostatnich dokumentów (ten sam klucz przy
+    /// odświeżaniu i czytaniu).
+    private var pakiet: URL? { item.app?.bundleURL ?? item.url }
 
     private var isActive: Bool {
         guard let app = item.app else { return false }
@@ -91,12 +110,20 @@ struct TaskButton: View {
                 }
                 .frame(width: width, height: height)
             }
-            .overlay(alignment: .leading) { DropLine(active: celDropu) }
+            // Kreska tylko przed przypiętą: upuszczona na nieprzypiętą staje na końcu przypiętych.
+            .overlay(alignment: .leading) { DropLine(active: celDropu && (item.url.map(model.isPinned) ?? false)) }
             .onTapGesture {
                 WindowPeek.shared.hide()
                 model.click(item)
             }
             .onHover { inside in
+                wczytanieOstatnich?.cancel()
+                wczytanieOstatnich = nil
+                if inside, let pakiet {
+                    let w = DispatchWorkItem { OstatnieDokumenty.shared.odswiez(pakiet) }
+                    wczytanieOstatnich = w
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: w)
+                }
                 guard let pid = item.app?.processIdentifier else { return }
                 if inside {
                     WindowPeek.shared.request(pid: pid, name: name, icon: model.icon(for: item),
@@ -109,8 +136,20 @@ struct TaskButton: View {
             .contextMenu {
                 Text(name)
                 Divider()
+                // Jak listy szybkiego dostępu w Windows i „Ostatnie" w Docku.
+                if let pakiet, !ostatnie.pliki.isEmpty {
+                    Text("Ostatnie dokumenty")
+                    ForEach(ostatnie.pliki, id: \.self) { plik in
+                        Button {
+                            OstatnieDokumenty.otworz(plik.url, w: pakiet)
+                        } label: {
+                            Label { Text(plik.url.lastPathComponent) } icon: { Image(nsImage: plik.ikona) }
+                        }
+                    }
+                    Divider()
+                }
                 if let url = item.url {
-                    Button(item.app == nil ? "Otwórz" : "Pokaż / nowe okno") { model.open(url) }
+                    Button(item.app == nil ? "Otwórz" : "Pokaż") { model.open(url) }
                     PinMenuItems(url: url, model: model)
                 }
                 if let app = item.app {
@@ -156,28 +195,30 @@ struct TaskButton: View {
         .animation(.easeOut(duration: 0.15), value: isActive)
     }
 
-    /// Przestawiać można tylko przypięte – uruchomione „z boku" nie mają swojego miejsca
-    /// w zapisanej kolejności, więc nie ma czego przenosić.
+    /// Każdą ikonę z adresem da się przeciągnąć (Przeciaganie.swift): przypiętą — w inne
+    /// miejsce albo poza pasek, żeby ją odpiąć; uruchomioną nieprzypiętą — między przypięte,
+    /// co ją przypina. Upuścić na ikonę można przeciąganą aplikację (staje przed tą ikoną;
+    /// za nieprzypiętą — na końcu przypiętych), aplikację z Findera (to samo) albo plik,
+    /// który otworzy aplikacja z tej ikony.
     @ViewBuilder
     private func reorderable<V: View>(@ViewBuilder _ content: () -> V) -> some View {
-        if let url = item.url, model.isPinned(url) {
+        let przypieta = item.url.map(model.isPinned) ?? false
+        let cel = przypieta ? item.url : nil
+        if let url = item.url {
             content()
-                .onDrag {
-                    model.dragging = url
-                    return NSItemProvider(object: url.path as NSString)
-                }
-                .onDrop(of: [.fileURL, .text], isTargeted: $celDropu) { providers in
-                    // Ten sam cel obsługuje dwa gesty: przestawianie przypiętej ikony
-                    // (wtedy `dragging` jest ustawione) i plik upuszczony z zewnątrz.
-                    if model.dragging != nil {
-                        model.movePin(before: url)
+                .onDrag { Przeciaganie.shared.rozpocznij(url, z: .pasek) }
+                .onDrop(of: UTType.doPaska, isTargeted: $celDropu) { providers in
+                    if let d = model.dragging {
+                        // Ledwo ruszona i puszczona na siebie — nic (nieprzypięta by się przypięła).
+                        if model.same(d, url) { model.dragging = nil; return true }
+                        model.movePin(before: cel)
                         return true
                     }
-                    return model.otworz(providers, w: item)
+                    return model.upuszczone(providers, naIkone: item, przed: cel)
                 }
         } else {
             content()
-                .onDrop(of: [.fileURL], isTargeted: nil) { model.otworz($0, w: item) }
+                .onDrop(of: [.fileURL], isTargeted: nil) { model.upuszczone($0, naIkone: item, przed: nil) }
         }
     }
 }
@@ -193,20 +234,62 @@ final class PeekModel: ObservableObject {
     let pid: pid_t
     let name: String
     let icon: NSImage
+    /// Ruch kół grona — widok czyta go co klatkę.
+    let ruch = RuchGrona()
+    /// Okno pod kursorem: jego tytuł w podpisie, przy jego kole krzyżyk.
+    @Published var najechane: CGWindowID? {
+        didSet { odswiezNajechane() }
+    }
+    /// Wiadomości: rozmowy z nieprzeczytanymi — mniejsze kółeczka w gronie (RozmowyPodglad.swift).
+    @Published private(set) var rozmowy: [RozmowaNaPasku] = []
+    /// Wiadomości mają nieprzeczytane, ale ich bazy nie da się przeczytać — pod gronem
+    /// podpowiedź o Pełnym dostępie do dysku.
+    @Published private(set) var bazaWiadomosciNiedostepna = false
+    private var nasluchBazy: AnyCancellable?
+    /// Rozmowa pod kursorem: w podpisie nazwa, liczba i początek ostatniej wiadomości.
+    @Published var najechanaRozmowa: Int64? {
+        didSet { odswiezNajechane() }
+    }
+    /// Okna zamknięte krzyżykiem, a jeszcze na liście — ich koło rozsypało się w pył.
+    @Published private(set) var rozsypane: Set<CGWindowID> = []
     private var timer: Timer?
     private var nasluch: AnyCancellable?
+    private var nasluchRozmow: AnyCancellable?
 
     /// Lista okien przychodzi z `AppModel.okna` — wspólnego źródła dla całego paska —
     /// i stamtąd też płyną kolejne zmiany. Własny jest tu tylko timer miniatur:
     /// obraz okna zmienia się, choć lista okien stoi w miejscu.
-    init(pid: pid_t, name: String, icon: NSImage, okna: [WindowInfo]) {
+    /// `zrodlo` — ikona na pasku względem środka panelu: stamtąd wypływają koła.
+    init(pid: pid_t, name: String, icon: NSImage, okna: [WindowInfo], zrodlo: Double = 0) {
         self.pid = pid
         self.name = name
         self.icon = icon
         self.windows = okna
         // Preflight nigdy nie pyta użytkownika — samo pytanie zostaje pod przyciskiem.
         self.canCapture = Settings.shared.windowThumbs && CGPreflightScreenCaptureAccess()
+        ruch.bezRuchu = OgraniczonyRuch.wlaczony
+        if NieprzeczytaneWiadomosci.czyWiadomosci(pid: pid) {
+            rozmowy = NieprzeczytaneWiadomosci.shared.rozmowy
+            nasluchRozmow = NieprzeczytaneWiadomosci.shared.$rozmowy
+                .dropFirst()
+                .sink { [weak self] in self?.przyjmij(rozmowy: $0) }
+            bazaWiadomosciNiedostepna = NieprzeczytaneWiadomosci.shared.bazaNiedostepna
+            nasluchBazy = NieprzeczytaneWiadomosci.shared.$bazaNiedostepna
+                .dropFirst()
+                .removeDuplicates()
+                .sink { [weak self] niedostepna in
+                    guard let self else { return }
+                    self.bazaWiadomosciNiedostepna = niedostepna
+                    // Wiersz z podpowiedzią przybył albo zniknął — panel zmienia wysokość.
+                    // Po chwili: @Published ogłasza zmianę, zanim ją zapisze, a ramka czyta stan.
+                    DispatchQueue.main.async {
+                        WindowPeek.shared.dopasujRamke(pid: self.pid, liczbaOkien: self.windows.count,
+                                                       rozmow: self.rozmowy.count)
+                    }
+                }
+        }
         zrobMiniatury(okna)
+        przelicz(zrodlo: PunktGrona(x: zrodlo, y: -Double(WindowPeek.margines + WindowPeek.stopka) - 24))
         nasluch = AppModel.shared.$okna
             .map { $0[pid] ?? [] }
             .removeDuplicates()
@@ -224,6 +307,26 @@ final class PeekModel: ObservableObject {
 
     /// Zgoda zapada w Ustawieniach systemowych, a macOS i tak każe aplikacji wystartować
     /// od nowa, zanim zacznie oddawać obrazy — stąd osobny komunikat zamiast cichej porażki.
+    /// Ten proces nie zawsze widzi nową zgodę (stąd potrzeba restartu), więc nie wie, czy
+    /// użytkownik już zaznaczył Vartę na liście. Restart w ciemno przy odmowie tylko
+    /// zdejmował na sekundę pasek i wracał do tej samej podpowiedzi — teraz najpierw pytamy.
+    static func uruchomPonowniePoZgodzie() {
+        WindowPeek.shared.hide()
+        if CGPreflightScreenCaptureAccess() { Power.uruchomPonownie(); return }
+        let a = NSAlert()
+        a.messageText = "Uruchomić Vartę ponownie?"
+        a.informativeText = "Miniatury pojawią się po ponownym uruchomieniu, jeśli Varta jest zaznaczona w Ustawieniach systemowych → Prywatność i ochrona → Nagrywanie ekranu."
+        a.addButton(withTitle: "Uruchom ponownie")
+        a.addButton(withTitle: "Otwórz Ustawienia systemowe")
+        a.addButton(withTitle: "Anuluj")
+        NSApp.activate(ignoringOtherApps: true)
+        switch a.runModal() {
+        case .alertFirstButtonReturn: Power.uruchomPonownie()
+        case .alertSecondButtonReturn: openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_ScreenCapture")
+        default: break
+        }
+    }
+
     func askForCapture() {
         guard Settings.shared.windowThumbs else { return }
         CGRequestScreenCaptureAccess()
@@ -232,93 +335,53 @@ final class PeekModel: ObservableObject {
         zrobMiniatury(windows)
     }
 
+    /// Miejsca kół z układu grona — dla okien, które są (bez rozsypanych), a za nimi
+    /// mniejsze kółeczka rozmów.
+    func przelicz(zrodlo: PunktGrona? = nil) {
+        let okna = windows.filter { !rozsypane.contains($0.id) }
+        let r = GronoOkien.promienie(okien: okna.count, rozmow: rozmowy.count)
+        let s = GronoOkien.uklad(r)
+        let id = okna.map { Int($0.id) } + rozmowy.map(\.idKola)
+        ruch.ustaw(r.indices.map { (id: id[$0], x: s[$0].x, y: s[$0].y, r: r[$0]) },
+                   teraz: Date().timeIntervalSinceReferenceDate, zrodlo: zrodlo)
+    }
+
+    private func odswiezNajechane() {
+        ruch.najechane = najechane.map(Int.init) ?? najechanaRozmowa.map { -Int($0) }
+    }
+
+    private func przyjmij(rozmowy swieze: [RozmowaNaPasku]) {
+        rozmowy = swieze
+        if let n = najechanaRozmowa, !swieze.contains(where: { $0.id == n }) { najechanaRozmowa = nil }
+        przelicz()
+        WindowPeek.shared.dopasujRamke(pid: pid, liczbaOkien: windows.count, rozmow: swieze.count)
+    }
+
+    /// Koło okna zamkniętego krzyżykiem rozsypało się: reszta zajmuje jego miejsce. Okno
+    /// pytające o zapisanie zmian nie zamyka się od razu — wtedy koło po chwili wraca.
+    func rozsypano(_ id: CGWindowID) {
+        rozsypane.insert(id)
+        if najechane == id { najechane = nil }
+        przelicz()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) { [weak self] in
+            guard let self, self.rozsypane.remove(id) != nil else { return }
+            self.przelicz()
+        }
+    }
+
     private func przyjmij(_ swieze: [WindowInfo]) {
         windows = swieze
+        if let n = najechane, !swieze.contains(where: { $0.id == n }) { najechane = nil }
+        przelicz()
         // Wysokość potrafi się zmienić bez zmiany liczby kafelków — gdy zniknie wiersz
         // z podpowiedzią o zgodzie; `dopasujRamke` nic nie robi, gdy ramka wychodzi ta sama.
-        WindowPeek.shared.dopasujRamke(pid: pid, liczbaOkien: swieze.count)
+        WindowPeek.shared.dopasujRamke(pid: pid, liczbaOkien: swieze.count, rozmow: rozmowy.count)
         zrobMiniatury(swieze)
     }
 
-    /// Ostatnie miniatury wszystkich okien, także z poprzednich podglądów. Okno, które
-    /// przeszło na inne biurko albo do Docka, od razu ma co pokazać, zanim przyjdzie
-    /// świeży zrzut. Kilkadziesiąt małych obrazków — pamięć bez znaczenia.
-    private static var pamiec: [CGWindowID: NSImage] = [:]
-
     private func zrobMiniatury(_ okna: [WindowInfo]) {
         guard canCapture else { return }
-        let znane = okna.compactMap { o in Self.pamiec[o.id].map { (o.id, $0) } }
-        if !znane.isEmpty { merge(Dictionary(znane) { a, _ in a }) }
-        // Okna na ekranie — ScreenCaptureKit. Okna z innych biurek (pełny ekran)
-        // i zminimalizowane — prosto z serwera okien: ScreenCaptureKit oddaje dla
-        // nich pusty obraz albo nic, stąd czarne albo puste kafelki.
-        let widoczne = okna.filter(\.naEkranie).map(\.id)
-        let pozostale = okna.filter { !$0.naEkranie }.map(\.id)
-        if !widoczne.isEmpty { capture(widoczne) }
-        if !pozostale.isEmpty {
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                var out: [CGWindowID: NSImage] = [:]
-                for id in pozostale {
-                    guard let cg = PrywatneAPI.zrzutOkna(id) else { continue }
-                    out[id] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                }
-                DispatchQueue.main.async { self?.merge(out) }
-            }
-        }
-    }
-
-    private func capture(_ ids: [CGWindowID]) {
-        if #available(macOS 14.0, *) {
-            Task { [weak self] in
-                let gotowe = await Self.shotsViaSCK(ids)
-                await MainActor.run { [weak self] in self?.merge(gotowe) }
-            }
-        } else {
-            // Starsza droga: od macOS 14 wyparta przez ScreenCaptureKit, ale wciąż jedyna na 13.
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                var out: [CGWindowID: NSImage] = [:]
-                for id in ids {
-                    guard let cg = CGWindowListCreateImage(.null, .optionIncludingWindow, id,
-                                                           [.boundsIgnoreFraming, .nominalResolution])
-                    else { continue }
-                    out[id] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-                }
-                DispatchQueue.main.async { self?.merge(out) }
-            }
-        }
-    }
-
-    private func merge(_ fresh: [CGWindowID: NSImage]) {
-        guard !fresh.isEmpty else { return }
-        shots.merge(fresh) { _, nowy in nowy }
-        Self.pamiec.merge(fresh) { _, nowy in nowy }
-        if Self.pamiec.count > 80 {
-            // Zostają okna, które jeszcze istnieją.
-            let zywe = Set(AppModel.shared.okna.values.flatMap { $0.map(\.id) })
-            Self.pamiec = Self.pamiec.filter { zywe.contains($0.key) }
-        }
-    }
-
-    @available(macOS 14.0, *)
-    private static func shotsViaSCK(_ ids: [CGWindowID]) async -> [CGWindowID: NSImage] {
-        // Spis okien pobierany raz na odświeżenie, nie raz na okno.
-        guard let content = try? await SCShareableContent.excludingDesktopWindows(
-            true, onScreenWindowsOnly: false) else { return [:] }
-        var out: [CGWindowID: NSImage] = [:]
-        for id in ids {
-            guard let win = content.windows.first(where: { $0.windowID == id }),
-                  win.frame.width > 1, win.frame.height > 1 else { continue }
-            let cfg = SCStreamConfiguration()
-            // Miniatura – pełna rozdzielczość byłaby marnotrawstwem przy 160 px szerokości.
-            cfg.width = max(2, Int(win.frame.width / 3))
-            cfg.height = max(2, Int(win.frame.height / 3))
-            cfg.showsCursor = false
-            guard let cg = try? await SCScreenshotManager.captureImage(
-                contentFilter: SCContentFilter(desktopIndependentWindow: win), configuration: cfg)
-            else { continue }
-            out[id] = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
-        }
-        return out
+        Miniatury.zrob(okna) { [weak self] in self?.shots.merge($0) { _, nowy in nowy } }
     }
 }
 
@@ -328,8 +391,11 @@ final class PeekModel: ObservableObject {
 final class WindowPeek {
     static let shared = WindowPeek()
 
-    static let cardWidth: CGFloat = 168
-    static let thumbHeight: CGFloat = 100
+    /// Wokół grona: obrzeże cieczy, dryf, wzrost koła pod kursorem i cień.
+    static let margines: CGFloat = 28
+    /// Nad gronem podpis (aplikacja i okno pod kursorem), pod nim podpowiedź o zgodzie.
+    static let podpis: CGFloat = 34
+    static let stopka: CGFloat = 28
 
     private var panel: NSPanel?
     var widoczny: Bool { panel?.isVisible == true }
@@ -344,8 +410,8 @@ final class WindowPeek {
     private var menuOtwarte = false
     private var obserwatorzy: [NSObjectProtocol] = []
 
-    /// Poziom podglądu: nad paskiem i pyłem rozsypującej się ikony, ale pod wszystkimi
-    /// menu (te mają `.popUpMenu`) — menu ma zawsze pierwszeństwo.
+    /// Poziom podglądu: nad paskiem, ale pod wszystkimi menu (te mają `.popUpMenu`) —
+    /// menu ma zawsze pierwszeństwo. Pył rozsypania jest poziom wyżej, nad podglądem.
     static let poziom = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 2)
 
     private init() {
@@ -364,6 +430,8 @@ final class WindowPeek {
 
     func request(pid: pid_t, name: String, icon: NSImage, x: CGFloat) {
         guard Settings.shared.windowPeek, !menuOtwarte else { return }
+        // Wiadomości: rozmowy z nieprzeczytanymi czytamy już teraz — zdążą przed otwarciem.
+        if NieprzeczytaneWiadomosci.czyWiadomosci(pid: pid) { NieprzeczytaneWiadomosci.shared.odswiez() }
         schowaj?.cancel()
         if self.pid == pid, panel?.isVisible == true { return }
         pokaz?.cancel()
@@ -392,23 +460,30 @@ final class WindowPeek {
         AppModel.shared.sledzonyPid = nil
     }
 
-    /// Czy na dole panelu jest wiersz z podpowiedzią o brakującej zgodzie. Musi
-    /// odpowiadać `WindowPeekView.podpowiedz`, łącznie z wyłączonymi miniaturami —
-    /// inaczej panel rezerwuje 26 px na wiersz, którego widok nie rysuje.
-    private static var zeStopka: Bool {
-        Settings.shared.windowThumbs
-            && !(AXMenuMirror.isTrusted && CGPreflightScreenCaptureAccess())
+    /// Czy na dole panelu jest wiersz z podpowiedzią o brakującej zgodzie. Ta sama
+    /// reguła co w widoku (`PodpowiedzPodgladu.dla`) — inaczej panel rezerwowałby miejsce
+    /// na wiersz, którego widok nie rysuje.
+    static func brakDostepuDoWiadomosci(pid: pid_t) -> Bool {
+        PodpowiedzPodgladu.dla(pid: pid, canCapture: true, poproszono: false, trusted: true) == .wiadomosci
     }
 
-    /// Rozmiar i położenie panelu naraz: zależą od liczby kafelków, od stopki
+    static func zeStopka(pid: pid_t) -> Bool {
+        PodpowiedzPodgladu.dla(pid: pid, canCapture: Settings.shared.windowThumbs && CGPreflightScreenCaptureAccess(),
+                               poproszono: false, trusted: AXMenuMirror.isTrusted) != nil
+    }
+
+    /// Rozmiar i położenie panelu naraz: zależą od liczby okien (wielkości grona), od stopki
     /// i od punktu, nad którym panel ma wisieć. Jedno miejsce, bo składa to
     /// i otwarcie podglądu, i późniejsze dopasowanie w trakcie.
-    private static func ramka(dla liczba: Int, srodek: CGFloat, ekran: NSRect) -> NSRect {
-        let zadana = CGFloat(liczba) * (cardWidth + 6) + 20
+    private static func ramka(dla liczba: Int, rozmow: Int = 0, pid: pid_t, srodek: CGFloat, ekran: NSRect) -> NSRect {
+        let grono = GronoOkien.obrys(liczba: liczba, rozmow: rozmow)
+        // Nie węższy niż podpis z nazwą aplikacji i tytułem okna.
+        let zadana = max(CGFloat(grono.szerokosc) + 2 * margines, 300)
         let szerokosc = min(zadana, ekran.width - 40)
         let lewo = min(max(srodek - szerokosc / 2, ekran.minX + 8), ekran.maxX - szerokosc - 8)
-        return NSRect(x: lewo, y: ekran.minY + Config.barHeight + 8,
-                      width: szerokosc, height: thumbHeight + 62 + (zeStopka ? 26 : 0))
+        // Tuż nad paskiem: pas nad nim to przezroczysty margines grona.
+        return NSRect(x: lewo, y: ekran.minY + Config.barHeight + 2, width: szerokosc,
+                      height: podpis + 2 * margines + CGFloat(grono.wysokosc) + (zeStopka(pid: pid) ? stopka : 0))
     }
 
     /// Liczba okien potrafi się zmienić, gdy podgląd jest już otwarty — zawartość
@@ -418,12 +493,13 @@ final class WindowPeek {
     /// Przy spadku do jednego okna panel zostaje (nawet bez miniatur, gdy `present`
     /// by się dla jednego nie otworzył): zabranie panelu sprzed kursora w trakcie
     /// patrzenia jest gorsze niż jeden kafelek. Znika, gdy aplikacja zamknie wszystko.
-    func dopasujRamke(pid: pid_t, liczbaOkien: Int) {
+    func dopasujRamke(pid: pid_t, liczbaOkien: Int, rozmow: Int = 0) {
         guard let p = panel, self.pid == pid, p.isVisible else { return }
-        guard liczbaOkien > 0 else { hide(); return }
+        // Bez kół panel zostaje tylko dla podpowiedzi, że rozmowy pokażą się po nadaniu zgody.
+        guard liczbaOkien + rozmow > 0 || Self.brakDostepuDoWiadomosci(pid: pid) else { hide(); return }
 
         // Panel rośnie i maleje symetrycznie, żeby nie uciekał spod kursora.
-        let nowa = Self.ramka(dla: liczbaOkien, srodek: p.frame.midX, ekran: ekran)
+        let nowa = Self.ramka(dla: liczbaOkien, rozmow: rozmow, pid: pid, srodek: p.frame.midX, ekran: ekran)
         guard abs(p.frame.width - nowa.width) > 0.5 || abs(p.frame.height - nowa.height) > 0.5
         else { return }
         p.setFrame(nowa, display: true, animate: false)
@@ -435,81 +511,25 @@ final class WindowPeek {
         // Jak w Windows: podgląd także dla jednego okna — ale tylko z miniaturą. Bez niej
         // kafelek z samą ikoną i tytułem nie mówi nic ponad to, co widać na przycisku.
         let zMiniatura = Settings.shared.windowThumbs && CGPreflightScreenCaptureAccess()
-        guard okna.count > 1 || (okna.count == 1 && zMiniatura) else { hide(); return }
+        // Wiadomości z nieprzeczytanymi — grono choćby z samych rozmów, nawet bez okien.
+        let rozmow = NieprzeczytaneWiadomosci.czyWiadomosci(pid: pid) ? NieprzeczytaneWiadomosci.shared.rozmowy.count : 0
+        // …albo z samą podpowiedzią, że rozmowy pokażą się po nadaniu zgody.
+        guard okna.count > 1 || (okna.count == 1 && zMiniatura) || rozmow > 0 || Self.brakDostepuDoWiadomosci(pid: pid)
+        else { hide(); return }
         dziennikPaska.notice("podgląd pid \(pid): \(okna.count) okien, pełny ekran \(okna.filter(\.pelnyEkran).count), na ekranie \(okna.filter(\.naEkranie).count), zminimalizowane \(okna.filter(\.minimized).count), bez elementu AX \(okna.filter { $0.element == nil }.count)")
 
         ekran = ekranPodKursorem
-        let rect = Self.ramka(dla: okna.count, srodek: x, ekran: ekran)
+        let rect = Self.ramka(dla: okna.count, rozmow: rozmow, pid: pid, srodek: x, ekran: ekran)
 
         panel?.orderOut(nil)
         let p = makePanel(NSPanel.self, contentRect: rect, level: Self.poziom,
                           behavior: [.canJoinAllSpaces, .transient, .ignoresCycle],
-                          root: WindowPeekView(pid: pid, name: name, icon: icon, okna: okna))
+                          root: WindowPeekView(pid: pid, name: name, icon: icon, okna: okna,
+                                               zrodlo: x - rect.midX))
         p.orderFrontRegardless()
         panel = p
         self.pid = pid
         AppModel.shared.sledzonyPid = pid
-    }
-}
-
-struct WindowPeekView: View {
-    @StateObject private var model: PeekModel
-
-    init(pid: pid_t, name: String, icon: NSImage, okna: [WindowInfo]) {
-        _model = StateObject(wrappedValue: PeekModel(pid: pid, name: name, icon: icon, okna: okna))
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(model.name)
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.top, 8)
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(model.windows) { w in karta(w) }
-                }
-                .padding(.horizontal, 10)
-            }
-
-            if let hint = podpowiedz {
-                HStack(spacing: 6) {
-                    Image(systemName: "info.circle").font(.system(size: 10))
-                    Text(hint).font(.system(size: 10))
-                    Spacer(minLength: 0)
-                }
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 12)
-                .padding(.bottom, 6)
-                .contentShape(Rectangle())
-                .onTapGesture { model.askForCapture() }
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(VisualEffect(material: .popover, cornerRadius: 10))
-        .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
-            .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-        // Mysz wędruje z paska na podgląd — dopóki jest nad nim, podgląd nie znika.
-        .onHover { inside in
-            if inside { WindowPeek.shared.cancelHide() } else { WindowPeek.shared.scheduleHide() }
-        }
-    }
-
-    private var podpowiedz: String? {
-        if !Settings.shared.windowThumbs { return nil }
-        if model.poproszono && !model.canCapture {
-            return "Po zaznaczeniu Varty na liście uruchom ją ponownie (menu Start → zasilanie → Zakończ Vartę)"
-        }
-        if !model.canCapture { return "Kliknij, aby włączyć miniatury (zgoda na Nagrywanie ekranu)" }
-        if !model.trusted { return "Wybór konkretnego okna wymaga zgody na Dostępność" }
-        return nil
-    }
-
-    private func karta(_ w: WindowInfo) -> some View {
-        KartaOkna(okno: w, model: model)
     }
 }
 
@@ -570,6 +590,8 @@ struct TaskbarView: View {
     @ObservedObject var settings = Settings.shared
     /// Ostatnie położenia ikon i okno paska — z nich animacja rozsypania wie, gdzie zacząć.
     @State private var pamiec = PamiecPaska()
+    /// Przeciągana aplikacja nad pustym miejscem paska — kreska za ostatnią przypiętą.
+    @State private var celNaKoncu = false
 
     /// Przestrzeń współrzędnych całego paska; ikony podają w niej swoje ramki.
     static let przestrzen = "pasek-zadan"
@@ -577,12 +599,13 @@ struct TaskbarView: View {
     // Miejsce rezerwowane po bokach, żeby środkowy pasek nie wjechał pod zasobnik.
     // Symetrycznie, bo przyciski mają zostać wyśrodkowane względem ekranu.
     private static let sideReserve: CGFloat = 280
-    private static let startButtonWidth: CGFloat = 48
-
     /// Przyciski kurczą się do 30pt, zanim pasek zacznie się przewijać.
-    private static func itemWidth(count: Int, budget: CGFloat) -> CGFloat {
-        guard count > 0 else { return 44 }
-        return min(44, max(30, (budget - startButtonWidth) / CGFloat(count)))
+    /// Przyciski aplikacji są kwadratowe — bok równy wysokości paska, więc i podświetlenie
+    /// jest kwadratem. Przy tłoku kurczą się w poziomie do 30 pt, zanim pasek zacznie się
+    /// przewijać. Przycisk menu Start (`bok`) zawsze zostaje kwadratowy.
+    private static func itemWidth(count: Int, budget: CGFloat, bok: CGFloat) -> CGFloat {
+        guard count > 0 else { return bok }
+        return min(bok, max(30, (budget - bok) / CGFloat(count)))
     }
 
     var body: some View {
@@ -590,11 +613,15 @@ struct TaskbarView: View {
             let items = model.taskItems
             // Kosz i Pobrane poszerzają prawą stronę; rezerwa rośnie symetrycznie,
             // żeby środkowe ikony nie wjechały pod nie.
+            let zasobnik = IkonaZasobnika.podzial(dostepne: IkonaZasobnika.dostepne,
+                                                  schowane: settings.schowaneWZasobniku)
             let dodatki = CGFloat((settings.showTrash ? 1 : 0) + (settings.showDownloads ? 1 : 0)) * 46
-                + (settings.showPower ? 40 : 0) + 24     // + rozdzielone ikony zasobnika
+                + (settings.showPower ? 40 : 0) + (zasobnik.naPasku.contains(.nieUsypiaj) ? 40 : 0)
+                + (zasobnik.podStrzalka.isEmpty ? 0 : 32) + 24     // + rozdzielone ikony zasobnika
             let budget = max(220, geo.size.width - 2 * (Self.sideReserve + dodatki))
-            let itemW = Self.itemWidth(count: items.count, budget: budget)
-            let potrzebne = CGFloat(items.count) * (itemW + 2) + Self.startButtonWidth
+            let bok = settings.buttonHeight
+            let itemW = Self.itemWidth(count: items.count, budget: budget, bok: bok)
+            let potrzebne = CGFloat(items.count) * (itemW + 2) + bok
 
             ZStack {
                 HStack(spacing: 4) {
@@ -603,9 +630,8 @@ struct TaskbarView: View {
                     if settings.showDownloads { PobraneButton() }
                     if settings.showTrash { KoszButton() }
                     HStack(spacing: 0) {
-                        SiecButton(model: model)
-                        GlosnoscButton()
-                        if let b = model.battery { BateriaButton(bateria: b) }
+                        if !zasobnik.podStrzalka.isEmpty { StrzalkaZasobnika(schowane: zasobnik.podStrzalka) }
+                        ForEach(zasobnik.naPasku) { IkonaZasobnikaWidok(ikona: $0, model: model) }
                     }
                     ClockView()
                     if settings.showPower { ZasilanieButton() }
@@ -634,6 +660,18 @@ struct TaskbarView: View {
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            // Puste miejsce paska: upuszczona tu aplikacja staje na końcu przypiętych.
+            .background {
+                Color.clear
+                    .contentShape(Rectangle())
+                    .onDrop(of: UTType.doPaska, isTargeted: $celNaKoncu) { providers in
+                        if model.dragging != nil {
+                            model.movePin(before: nil)
+                            return true
+                        }
+                        return model.upuszczone(providers, naIkone: nil, przed: nil)
+                    }
+            }
         }
         .coordinateSpace(name: Self.przestrzen)
         .background(UchwytPaska(pamiec: pamiec))
@@ -659,20 +697,28 @@ struct TaskbarView: View {
         HStack(spacing: 2) {
             BarIconButton(systemName: settings.startSymbol,
                           help: settings.hotKey == .off
-                                ? "Aplikacje"
-                                : "Aplikacje (\(settings.hotKey.label))",
-                          height: settings.buttonHeight) {
+                                ? "Menu Start"
+                                : "Menu Start (\(settings.hotKey.label))",
+                          width: settings.buttonHeight, height: settings.buttonHeight) {
                 StartMenu.shared.toggle()
             }
             ForEach(miejsca(items)) { m in
                 if let item = m.item {
                     TaskButton(item: item, model: model, width: itemW, height: settings.buttonHeight)
+                        // Upuszczenie w puste miejsce: kreska za ostatnią przypiętą ikoną.
+                        .overlay(alignment: .trailing) {
+                            DropLine(active: celNaKoncu && item.id == ostatniaPrzypieta(items)?.id)
+                        }
                 } else {
                     // Miejsce po zniknętej ikonie — puste, nad nim leci pył.
                     Color.clear.frame(width: itemW, height: settings.buttonHeight)
                 }
             }
         }
+    }
+
+    private func ostatniaPrzypieta(_ items: [TaskItem]) -> TaskItem? {
+        items.last { $0.url.map(model.isPinned) ?? false }
     }
 
     /// Przyciski plus puste miejsca po ikonach, które właśnie zniknęły (na ich dawnych pozycjach).
@@ -690,7 +736,7 @@ struct TaskbarView: View {
         for d in model.duchy where !pamiec.pokazane.contains(d.id) {
             pamiec.pokazane.insert(d.id)
             if let r = pamiec.ramki.removeValue(forKey: d.item.id), let naEkranie = pamiec.naEkranie(r) {
-                Rozsypanie.pokaz(ikona: model.icon(for: d.item), ramka: naEkranie)
+                Rozsypanie.pokaz(obraz: model.icon(for: d.item), ramka: naEkranie)
             } else {
                 dziennikPaska.info("rozsypanie pominięte: ikona poza widocznym paskiem")
             }
@@ -750,94 +796,4 @@ struct UchwytPaska: NSViewRepresentable {
     let pamiec: PamiecPaska
     func makeNSView(context: Context) -> NSView { let v = WidokOdwrocony(); pamiec.widok = v; return v }
     func updateNSView(_ v: NSView, context: Context) { pamiec.widok = v }
-}
-
-/// Jeden kafelek podglądu. Osobny widok, bo krzyżyk zamykania pokazuje się dopiero
-/// po najechaniu — a to stan pojedynczego kafelka, nie całego panelu.
-struct KartaOkna: View {
-    let okno: WindowInfo
-    @ObservedObject var model: PeekModel
-    @State private var najechany = false
-
-    private var szerokosc: CGFloat { WindowPeek.cardWidth - 12 }
-
-    var body: some View {
-        HoverBox {
-            VStack(spacing: 4) {
-                miniatura
-                    .frame(width: szerokosc, height: WindowPeek.thumbHeight)
-                    .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous)
-                        .strokeBorder(Color.primary.opacity(0.12), lineWidth: 0.5))
-                    .overlay(alignment: .topTrailing) { krzyzyk }
-
-                HStack(spacing: 4) {
-                    if okno.minimized {
-                        Image(systemName: "arrow.down.right.and.arrow.up.left")
-                            .font(.system(size: 8))
-                            .foregroundStyle(.secondary)
-                            .help("Zminimalizowane")
-                    } else if okno.pelnyEkran {
-                        Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 8, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                            .help("Pełny ekran")
-                    }
-                    Text(okno.title)
-                        .font(.system(size: 10.5))
-                        .lineLimit(1)
-                        .truncationMode(.middle)
-                }
-                .frame(width: szerokosc, alignment: .leading)
-            }
-            .padding(6)
-        }
-        .onHover { najechany = $0 }
-        .onTapGesture {
-            AXMenuMirror.raise(okno, pid: model.pid)
-            WindowPeek.shared.hide()
-        }
-        .help(okno.title)
-    }
-
-    @ViewBuilder
-    private var miniatura: some View {
-        if let shot = model.shots[okno.id] {
-            // Wypełnia cały kafelek kosztem przycięcia: okna mają różne proporcje, a przy
-            // dopasowaniu „w całości" wąskie zostawały z pustymi pasami po bokach.
-            // Kotwica u góry, bo tam jest tytuł i pasek narzędzi — po nich poznaje się okno.
-            Image(nsImage: shot)
-                .resizable()
-                .interpolation(.medium)
-                .aspectRatio(contentMode: .fill)
-                .frame(width: szerokosc, height: WindowPeek.thumbHeight, alignment: .top)
-                .opacity(okno.minimized ? 0.55 : 1)
-        } else {
-            ZStack {
-                RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.06))
-                // Jeszcze bez zrzutu (albo bez zgody) — ikona, przygaszona dla zminimalizowanego.
-                AppIcon(image: model.icon, size: 32).opacity(okno.minimized ? 0.45 : 1)
-            }
-        }
-    }
-
-    /// Zamyka to jedno okno bez przełączania się do niego. Tylko gdy Dostępność dała
-    /// uchwyt do okna — inaczej nie ma czym nacisnąć jego przycisku zamykania.
-    @ViewBuilder
-    private var krzyzyk: some View {
-        if najechany, okno.element != nil {
-            Button {
-                AXMenuMirror.zamknij(okno)
-            } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 9, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 18, height: 18)
-                    .background(Circle().fill(Color.black.opacity(0.65)))
-            }
-            .buttonStyle(.plain)
-            .padding(4)
-            .help("Zamknij okno")
-        }
-    }
 }

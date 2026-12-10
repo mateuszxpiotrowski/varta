@@ -103,20 +103,6 @@ final class WyszukiwaniePlikow {
     private var pokolenie = 0
     private var zwloka: DispatchWorkItem?
 
-    /// Diagnostyka bez klikania: rozgłoszenie `pl.mateusz.varta.test.szukaj` z tekstem
-    /// w `object` uruchamia wyszukiwanie w procesie Varty (z jej zgodami) i zapisuje
-    /// wynik w dzienniku. Tylko odczyt — niczego nie otwiera.
-    static func zainstalujDiagnostyke() {
-        DistributedNotificationCenter.default().addObserver(
-            forName: .init("pl.mateusz.varta.test.szukaj"), object: nil, queue: .main
-        ) { n in
-            guard let t = n.object as? String else { return }
-            shared.szukaj(t) { w in
-                dziennikPlikow.notice("test „\(t, privacy: .public)”: \(w.count) wyników: \(w.prefix(10).map(\.url.path).joined(separator: " | "), privacy: .public)")
-            }
-        }
-    }
-
     // MARK: Zgoda na foldery
 
     /// Spotlight nie pokazuje aplikacji plików z Dokumentów, Biurka i Pobranych, dopóki
@@ -132,11 +118,12 @@ final class WyszukiwaniePlikow {
                 guard let u = FileManager.default.urls(for: d, in: .userDomainMask).first else { continue }
                 _ = try? FileManager.default.contentsOfDirectory(atPath: u.path)
             }
+            UserDefaults.standard.set(true, forKey: kluczZapytano)
+            let jest = maDostep() == true          // też w tle — czyta chronione foldery
             DispatchQueue.main.async {
-                UserDefaults.standard.set(true, forKey: kluczZapytano)
                 // Spotlight sprawdza zgody aplikacji raz, przy jej starcie — nowa zgoda
                 // zaczyna działać w wyszukiwaniu dopiero po ponownym uruchomieniu Varty.
-                if maDostep() == true && !dostepPrzyStarcie {
+                if jest && dostepPrzyStarcie == false {
                     dziennikPlikow.notice("nowa zgoda na foldery — Varta uruchamia się ponownie")
                     poNowejZgodzie?()
                 }
@@ -144,9 +131,10 @@ final class WyszukiwaniePlikow {
         }
     }
 
-    /// Stan zgód w chwili startu Varty — tylko on liczy się dla Spotlight.
-    /// Ustawiane w `AppDelegate`, zanim cokolwiek zapyta o zgodę.
-    static var dostepPrzyStarcie = false
+    /// Stan zgód w chwili startu Varty — tylko on liczy się dla Spotlight. Ustawiany
+    /// w tle zaraz po starcie (`AppDelegate`); `nil`, dopóki sprawdzenie trwa — wtedy nic
+    /// nie uznaje zgody za nową i nie uruchamia Varty ponownie.
+    static var dostepPrzyStarcie: Bool?
     /// Co zrobić, gdy zgoda przyszła w trakcie działania — ustawia `AppDelegate` (restart).
     static var poNowejZgodzie: (() -> Void)?
     static var pelnyDostepPrzyStarcie = false
@@ -364,11 +352,22 @@ final class WyszukiwaniePlikow {
     /// Pomijamy to, czego użytkownik nie szuka: wnętrza bibliotek i pakietów, ukryte
     /// foldery, katalogi narzędzi programistycznych.
     private static let pomijane = ["/Library/", "/.Trash/", "/node_modules/", "/.git/", ".app/", "/DerivedData/"]
+    /// iCloud Drive (także zsynchronizowane Biurko i Dokumenty oraz foldery aplikacji, jak
+    /// Pages) leży w ~/Library/Mobile Documents — reguła „bez /Library/" wycinała go w całości.
+    private static let iCloud = "/Library/Mobile Documents/"
+
+    /// Czy wynik Spotlight pominąć. W iCloud Drive reguły stosujemy do ścieżki wewnątrz
+    /// niego: kosz iCloud czy ukryte foldery nadal odpadają, zwykłe pliki — już nie.
+    static func pominiety(_ sciezka: String) -> Bool {
+        var s = sciezka
+        if let r = s.range(of: iCloud) { s = "/" + s[r.upperBound...] }
+        if pomijane.contains(where: { s.contains($0) }) { return true }
+        return s.split(separator: "/").contains { $0.hasPrefix(".") }
+    }
 
     private static func plik(_ it: NSMetadataItem) -> PlikWynik? {
-        guard let sciezka = it.value(forAttribute: NSMetadataItemPathKey) as? String else { return nil }
-        if pomijane.contains(where: { sciezka.contains($0) }) { return nil }
-        if sciezka.split(separator: "/").contains(where: { $0.hasPrefix(".") }) { return nil }
+        guard let sciezka = it.value(forAttribute: NSMetadataItemPathKey) as? String,
+              !pominiety(sciezka) else { return nil }
         let typ = it.value(forAttribute: NSMetadataItemContentTypeKey) as? String
         let nazwa = it.value(forAttribute: NSMetadataItemDisplayNameKey) as? String
             ?? (sciezka as NSString).lastPathComponent

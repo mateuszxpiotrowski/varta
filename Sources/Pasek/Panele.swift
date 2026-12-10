@@ -73,6 +73,9 @@ final class StartMenu: NSObject, NSWindowDelegate {
     static let shared = StartMenu()
     private var panel: KeyPanel!
     var widoczny: Bool { panel?.isVisible == true }
+    /// Gdzie menu jest na ekranie, gdy jest otwarte — puszczona nad nim ikona z paska
+    /// nie jest odpinana.
+    var ramka: NSRect? { widoczny ? panel.frame : nil }
     private var lastClose = Date.distantPast
     private var activatedSelf = false
 
@@ -117,9 +120,10 @@ final class StartMenu: NSObject, NSWindowDelegate {
                            width: s.width, height: s.height)
         AppModel.shared.resetStart()
 
-        // wysuwanie z dołu
+        // wysuwanie z dołu; przy „Ogranicz ruch" samo przenikanie
+        let bezRuchu = OgraniczonyRuch.wlaczony
         panel.alphaValue = 0
-        panel.setFrame(final.offsetBy(dx: 0, dy: -28), display: true)
+        panel.setFrame(bezRuchu ? final : final.offsetBy(dx: 0, dy: -28), display: true)
         panel.makeKeyAndOrderFront(nil)
         if !panel.isKeyWindow {
             activatedSelf = true
@@ -127,9 +131,9 @@ final class StartMenu: NSObject, NSWindowDelegate {
             panel.makeKeyAndOrderFront(nil)
         }
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.18
+            ctx.duration = bezRuchu ? 0.12 : 0.18
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            self.panel.animator().setFrame(final, display: true)
+            if !bezRuchu { self.panel.animator().setFrame(final, display: true) }
             self.panel.animator().alphaValue = 1
         } completionHandler: {
             self.panel.invalidateShadow()

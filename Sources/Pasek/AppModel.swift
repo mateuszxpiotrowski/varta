@@ -354,7 +354,7 @@ final class AppModel: ObservableObject {
         startPins = existing(d.stringArray(forKey: startPinKey) ?? startDefault)
     }
 
-    private func savePins() {
+    func savePins() {
         UserDefaults.standard.set(pinned.map(\.path), forKey: pinKey)
         UserDefaults.standard.set(startPins.map(\.path), forKey: startPinKey)
     }
@@ -368,7 +368,7 @@ final class AppModel: ObservableObject {
         return canonical
     }
 
-    private func same(_ a: URL?, _ b: URL?) -> Bool {
+    func same(_ a: URL?, _ b: URL?) -> Bool {
         guard let a, let b else { return false }
         return resolvedPath(a) == resolvedPath(b)
     }
@@ -386,18 +386,19 @@ final class AppModel: ObservableObject {
         savePins()
     }
 
-    func movePin(before target: URL) { move(&pinned, before: target) }
-    func moveStartPin(before target: URL) { move(&startPins, before: target) }
-
-    private func move(_ list: inout [URL], before target: URL) {
+    /// Upuszczenie przeciąganej aplikacji na ikonę paska (`nil` — w puste miejsce):
+    /// przypięta przechodzi w to miejsce, inna (z menu Start) zostaje tam przypięta.
+    func movePin(before target: URL?) {
         defer { dragging = nil }
-        guard let src = dragging,
-              let from = list.firstIndex(where: { same($0, src) }),
-              let to = list.firstIndex(where: { same($0, target) }),
-              from != to else { return }
-        let item = list.remove(at: from)
-        // Po usunięciu indeksy za `from` przesuwają się o jeden w lewo.
-        list.insert(item, at: to > from ? to - 1 : to)
+        guard let src = dragging else { return }
+        przypnij(src, przed: target)
+    }
+
+    /// To samo w kafelkach menu Start — także dla ikony przeciągniętej z paska.
+    func moveStartPin(before target: URL) {
+        defer { dragging = nil }
+        guard let src = dragging else { return }
+        startPins = KolejnoscPrzypietych.wstaw(startPins, src, przed: target) { self.same($0, $1) }
         savePins()
     }
 
@@ -638,27 +639,7 @@ final class AppModel: ObservableObject {
         return plakietki[Plakietki.klucz(url)]
     }
 
-    /// Plik upuszczony na ikonę otwiera się w tej aplikacji — tak jak w Docku.
-    func otworz(_ providers: [NSItemProvider], w item: TaskItem) -> Bool {
-        guard let appURL = item.app?.bundleURL ?? item.url else { return false }
-        let plikowe = providers.filter { $0.canLoadObject(ofClass: URL.self) }
-        guard !plikowe.isEmpty else { return false }
-        var urls: [URL] = []
-        let grupa = DispatchGroup()
-        for p in plikowe {
-            grupa.enter()
-            _ = p.loadObject(ofClass: URL.self) { url, _ in
-                if let url, url.isFileURL { DispatchQueue.main.async { urls.append(url) } }
-                DispatchQueue.main.async { grupa.leave() }
-            }
-        }
-        grupa.notify(queue: .main) {
-            guard !urls.isEmpty else { return }
-            NSWorkspace.shared.open(urls, withApplicationAt: appURL,
-                                    configuration: NSWorkspace.OpenConfiguration())
-        }
-        return true
-    }
+    // Pliki i aplikacje upuszczone na pasek — `upuszczone` w Przeciaganie.swift.
 
     /// Przy kilkunastu aplikacjach, z których część jest zajęta, jedno przeliczenie
     /// potrafi przekroczyć okres timera — bez tej blokady zlecenia by się nawarstwiały.

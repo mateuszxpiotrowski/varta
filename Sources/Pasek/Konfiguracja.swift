@@ -31,11 +31,38 @@ final class Settings: ObservableObject {
     @Published var showDesktopButton: Bool { didSet { write() } }
     @Published var windowPeek: Bool        { didSet { write() } }
     @Published var windowThumbs: Bool      { didSet { write() } }
+    /// Rozmowy z nieprzeczytanymi jako kółeczka w podglądzie Wiadomości (RozmowyPodglad.swift).
+    @Published var rozmowyWPodgladzie: Bool { didSet { write(); NieprzeczytaneWiadomosci.shared.odswiez() } }
     @Published var showTrash: Bool         { didSet { write() } }
     @Published var showDownloads: Bool     { didSet { write() } }
     @Published var showPower: Bool         { didSet { write() } }
+    /// Tabletka „Nie usypiaj" w zasobniku (NieUsypiaj.swift). Schowana — przestaje działać,
+    /// bo nie byłoby czym jej wyłączyć.
+    @Published var showNieUsypiaj: Bool    { didSet { write(); if !showNieUsypiaj { NieUsypiaj.shared.wylacz() } } }
+    /// Ikony zasobnika schowane pod strzałką ˄ (`IkonaZasobnika.rawValue`).
+    @Published var schowaneWZasobniku: [String] { didSet { write() } }
+    /// Przy „Nie usypiaj" ekran gaśnie jak zwykle — nie śpi tylko sam Mac.
+    @Published var nieUsypiajEkranGasnie: Bool { didSet { write(); NieUsypiaj.shared.zmienionoEkran() } }
+    /// „Nie usypiaj" także po zamknięciu klapy (zgoda administratora — `NieUsypiaj.ustawTrybKlapy`).
+    @Published var nieUsypiajKlapa: Bool   { didSet { write() } }
+    /// Wydarzenia z aplikacji Kalendarz w kalendarzu pod zegarem (Wydarzenia.swift).
+    @Published var wydarzeniaWKalendarzu: Bool { didSet { write() } }
+    /// Kalendarze pominięte pod zegarem; `nil` — domyślnie: wszystkie poza kalendarzami świąt.
+    @Published var pominieteKalendarze: [String]? { didSet { write() } }
     /// Ikona znikająca z paska rozsypuje się w pył (Rozsypanie.swift).
     @Published var animacjaZnikania: Bool  { didSet { write() } }
+    /// Skrót przełącznika okien z miniaturami (Przelacznik.swift).
+    @Published var przelacznikOkien: SkrotPrzelacznika {
+        didSet {
+            write()
+            // Najpierw zwalniamy stare skróty przełącznika, potem rozmieszczanie przelicza
+            // konflikty (mógł się zwolnić albo zająć skrót któregoś układu), na końcu
+            // przełącznik bierze nowe.
+            PrzelacznikOkien.shared.przywroc()
+            Rozmieszczanie.shared.zarejestruj()
+            PrzelacznikOkien.shared.zarejestruj()
+        }
+    }
     /// ⌘Spacja (i ⌥⌘Spacja) otwiera wyszukiwanie Varty zamiast Spotlight.
     @Published var zamiastSpotlight: Bool  { didSet { write() } }
     /// Klawisz Spotlight (F4 z lupą) otwiera wyszukiwanie Varty.
@@ -61,15 +88,26 @@ final class Settings: ObservableObject {
         showDesktopButton = d.object(forKey: "showDesktopButton") as? Bool ?? true
         windowPeek = d.object(forKey: "windowPeek") as? Bool ?? true
         windowThumbs = d.object(forKey: "windowThumbs") as? Bool ?? true
+        rozmowyWPodgladzie = d.object(forKey: "rozmowyWPodgladzie") as? Bool ?? true
         showTrash = d.object(forKey: "showTrash") as? Bool ?? true
         showDownloads = d.object(forKey: "showDownloads") as? Bool ?? true
         showPower = d.object(forKey: "showPower") as? Bool ?? true
+        showNieUsypiaj = d.object(forKey: "showNieUsypiaj") as? Bool ?? true
+        schowaneWZasobniku = d.stringArray(forKey: "schowaneWZasobniku") ?? []
+        nieUsypiajEkranGasnie = d.bool(forKey: "nieUsypiajEkranGasnie")
+        nieUsypiajKlapa = d.object(forKey: "nieUsypiajKlapa") as? Bool ?? true
+        wydarzeniaWKalendarzu = d.object(forKey: "wydarzeniaWKalendarzu") as? Bool ?? true
+        pominieteKalendarze = d.stringArray(forKey: "pominieteKalendarze")
         animacjaZnikania = d.object(forKey: "animacjaZnikania") as? Bool ?? true
+        // Wcześniej przełącznik tak/nie na ⌥Tab; wyłączony zostaje wyłączony.
+        przelacznikOkien = SkrotPrzelacznika(rawValue: d.string(forKey: "przelacznikSkrot") ?? "")
+            ?? ((d.object(forKey: "przelacznikOkien") as? Bool) == false ? .wylaczony : .command)
         zamiastSpotlight = d.object(forKey: "zamiastSpotlight") as? Bool ?? true
         klawiszSpotlight = d.object(forKey: "klawiszSpotlight") as? Bool ?? true
         szukajPlikow = d.object(forKey: "szukajPlikow") as? Bool ?? true
         allScreens = d.bool(forKey: "allScreens")
         zastepujeDock = d.bool(forKey: "dockJakoRezerwacja")
+        ukryjDock = d.object(forKey: "dockSchowanyCalkiem") as? Bool ?? true
         hotKey = HotKeyChoice(rawValue: d.string(forKey: "hotKey") ?? "") ?? .optionSpace
     }
 
@@ -88,10 +126,18 @@ final class Settings: ObservableObject {
         d.set(showDesktopButton, forKey: "showDesktopButton")
         d.set(windowPeek, forKey: "windowPeek")
         d.set(windowThumbs, forKey: "windowThumbs")
+        d.set(rozmowyWPodgladzie, forKey: "rozmowyWPodgladzie")
         d.set(showTrash, forKey: "showTrash")
         d.set(showDownloads, forKey: "showDownloads")
         d.set(showPower, forKey: "showPower")
+        d.set(showNieUsypiaj, forKey: "showNieUsypiaj")
+        d.set(schowaneWZasobniku, forKey: "schowaneWZasobniku")
+        d.set(nieUsypiajEkranGasnie, forKey: "nieUsypiajEkranGasnie")
+        d.set(nieUsypiajKlapa, forKey: "nieUsypiajKlapa")
+        d.set(wydarzeniaWKalendarzu, forKey: "wydarzeniaWKalendarzu")
+        d.set(pominieteKalendarze, forKey: "pominieteKalendarze")   // nil usuwa klucz
         d.set(animacjaZnikania, forKey: "animacjaZnikania")
+        d.set(przelacznikOkien.rawValue, forKey: "przelacznikSkrot")
         d.set(zamiastSpotlight, forKey: "zamiastSpotlight")
         d.set(klawiszSpotlight, forKey: "klawiszSpotlight")
         d.set(szukajPlikow, forKey: "szukajPlikow")
@@ -106,12 +152,29 @@ final class Settings: ObservableObject {
             guard zastepujeDock != oldValue else { return }
             UserDefaults.standard.set(zastepujeDock, forKey: "dockJakoRezerwacja")
             if zastepujeDock { Integracja.wlacz(wysokoscPaska: barHeight) } else { Integracja.wylacz() }
+            PilnowanieDolu.shared.odswiez()
+        }
+    }
+
+    /// Dock schowany na stałe (autoukrywanie z bardzo długim opóźnieniem) zamiast leżeć
+    /// pod paskiem: nie prześwituje, a okien pilnuje Varta (PilnowanieDolu.swift).
+    /// Wyłączone — Dock jak dotąd rezerwuje miejsce, leżąc pod paskiem.
+    @Published var ukryjDock: Bool {
+        didSet {
+            guard ukryjDock != oldValue else { return }
+            UserDefaults.standard.set(ukryjDock, forKey: "dockSchowanyCalkiem")
+            if zastepujeDock { Integracja.wlacz(wysokoscPaska: barHeight) }
+            PilnowanieDolu.shared.odswiez()
         }
     }
 
     /// Każdy przycisk paska ma jego pełną wysokość — podświetlenie po najechaniu
     /// wypełnia całe pole, od górnej do dolnej krawędzi paska.
     var buttonHeight: CGFloat { CGFloat(barHeight) }
+
+    /// Jeden opis zastąpienia Docka — w ustawieniach i na ekranie powitalnym.
+    static let opisZastapieniaDocka = "Okna innych aplikacji kończą się nad paskiem: rezerwuje dla niego "
+        + "miejsce Dock leżący pod paskiem albo — gdy Dock jest schowany całkiem — sama Varta."
 
     func reset() {
         barHeight = 48
@@ -122,15 +185,48 @@ final class Settings: ObservableObject {
         showDesktopButton = true
         windowPeek = true
         windowThumbs = true
+        rozmowyWPodgladzie = true
         showTrash = true
         showDownloads = true
         showPower = true
+        showNieUsypiaj = true
+        schowaneWZasobniku = []
+        nieUsypiajEkranGasnie = false
+        nieUsypiajKlapa = true
+        wydarzeniaWKalendarzu = true
+        pominieteKalendarze = nil
         animacjaZnikania = true
+        przelacznikOkien = .command
         zamiastSpotlight = true
         klawiszSpotlight = true
         szukajPlikow = true
         allScreens = false
         hotKey = .optionSpace
+    }
+}
+
+/// Skrót przełącznika okien. ⌘Tab zastępuje systemowy przełącznik aplikacji.
+enum SkrotPrzelacznika: String, CaseIterable, Identifiable {
+    case command, option, wylaczony
+    var id: String { rawValue }
+    var etykieta: String {
+        switch self {
+        case .command: return "⌘Tab (zamiast systemowego)"
+        case .option: return "⌥Tab"
+        case .wylaczony: return "Wyłączony"
+        }
+    }
+
+    /// Skróty zajęte przez przełącznik na cały czas działania: Tab i ⇧Tab z wybranym
+    /// klawiszem. Rozmieszczanie okien ich nie bierze (`Rozmieszczanie.konflikt`).
+    var skroty: [Skrot] {
+        let m: Int
+        switch self {
+        case .command: m = cmdKey
+        case .option: m = optionKey
+        case .wylaczony: return []
+        }
+        return [Skrot(kVK_Tab, m), Skrot(kVK_Tab, m | shiftKey)]
     }
 }
 
@@ -143,10 +239,10 @@ enum HotKeyChoice: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .optionSpace: return "⌥ Spacja"
-        case .controlSpace: return "⌃ Spacja"
-        case .controlOptionSpace: return "⌃⌥ Spacja"
-        case .optionA: return "⌥ A"
+        case .optionSpace: return "⌥Spacja"
+        case .controlSpace: return "⌃Spacja"
+        case .controlOptionSpace: return "⌃⌥Spacja"
+        case .optionA: return "⌥A"
         case .off: return "bez skrótu"
         }
     }

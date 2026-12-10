@@ -59,10 +59,20 @@ func actionTests() {
         Check.that("powstał plik tekstowy",
                    FileManager.default.fileExists(atPath: sandbox.appendingPathComponent("Nowy plik.txt").path))
 
+        // Test pisze do prawdziwego schowka, więc zawartość użytkownika (np. zrzut ekranu)
+        // odkładamy i przywracamy — inaczej po `make test` ⌘V wklejało ścieżkę z testu.
+        let schowek = NSPasteboard.general
+        let zapisane: [NSPasteboardItem] = (schowek.pasteboardItems ?? []).map { stary in
+            let kopia = NSPasteboardItem()
+            for typ in stary.types { if let d = stary.data(forType: typ) { kopia.setData(d, forType: typ) } }
+            return kopia
+        }
         let copy = WheelAction(title: "Kopiuj", symbol: "c", kind: .copyPath)
         try? copy.run(in: context)
         Check.equal("ścieżka trafiła do schowka",
-                    NSPasteboard.general.string(forType: .string), sandbox.path)
+                    schowek.string(forType: .string), sandbox.path)
+        schowek.clearContents()
+        if !zapisane.isEmpty { schowek.writeObjects(zapisane) }
 
         let target = sandbox.appendingPathComponent("do-kosza.txt")
         try? Data().write(to: target)

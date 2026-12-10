@@ -19,7 +19,7 @@ struct PinMenuItems: View {
     @ObservedObject var model: AppModel
 
     var body: some View {
-        Button(model.isStartPinned(url) ? "Odepnij od Start" : "Przypnij do Start") { model.toggleStartPin(url) }
+        Button(model.isStartPinned(url) ? "Odepnij od menu Start" : "Przypnij do menu Start") { model.toggleStartPin(url) }
         Button(model.isPinned(url) ? "Odepnij od paska zadań" : "Przypnij do paska zadań") { model.togglePin(url) }
         Divider()
         Button("Pokaż w Finderze") { NSWorkspace.shared.activateFileViewerSelecting([url]) }
@@ -141,11 +141,11 @@ struct StartTile: View {
         .background(Rectangle().fill(highlighted ? Color.accentColor.opacity(0.22) : .clear))
         .onTapGesture { model.open(url); StartMenu.shared.hide() }
         .overlay(alignment: .leading) { DropLine(active: celDropu) }
-        .onDrag {
-            model.dragging = url
-            return NSItemProvider(object: url.path as NSString)
-        }
-        .onDrop(of: [.fileURL, .text], isTargeted: $celDropu) { _ in
+        // Przeciągnięty na pasek — przypina się tam (Przeciaganie.swift).
+        .onDrag { Przeciaganie.shared.rozpocznij(url, z: .start) }
+        .onDrop(of: UTType.doPaska, isTargeted: $celDropu) { _ in
+            // Kafelek z menu Start albo ikona z paska — staje przed tym kafelkiem.
+            guard model.dragging != nil else { return false }
             model.moveStartPin(before: url)
             return true
         }
@@ -350,6 +350,8 @@ struct AppRow: View {
             }
         }
         .contextMenu { PinMenuItems(url: entry.url, model: model) }
+        // Z listy wszystkich aplikacji też da się przeciągnąć aplikację na pasek.
+        .onDrag { Przeciaganie.shared.rozpocznij(entry.url, z: .start) }
     }
 }
 
@@ -376,9 +378,7 @@ struct PrzyciskZMenu: View {
 }
 
 /// Widok AppKit pod przyciskiem — względem niego NSMenu wie, gdzie się otworzyć.
-final class KotwicaMenu {
-    weak var widok: NSView?
-
+final class KotwicaMenu: Kotwica {
     func pokaz(_ menu: NSMenu) {
         guard let v = widok, v.window != nil else {
             menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
@@ -389,12 +389,6 @@ final class KotwicaMenu {
         let y = v.isFlipped ? -nad : v.bounds.maxY + nad
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: y), in: v)
     }
-}
-
-struct UchwytKotwicy: NSViewRepresentable {
-    let kotwica: KotwicaMenu
-    func makeNSView(context: Context) -> NSView { let v = NSView(); kotwica.widok = v; return v }
-    func updateNSView(_ v: NSView, context: Context) { kotwica.widok = v }
 }
 
 struct StartMenuView: View {
@@ -662,6 +656,7 @@ struct StartMenuView: View {
                             resultRow(row, selected: idx == model.selectedIndex)
                                 .id(row.id)
                         }
+                        if bezZgodyNaPliki { wierszZgodyNaPliki }
                     }
                 }
                 .onChange(of: model.selectedIndex) { i in
@@ -671,6 +666,26 @@ struct StartMenuView: View {
             }
             Spacer(minLength: 0)
         }
+    }
+
+    /// Wyszukiwanie plików włączone, ale Spotlight nie pokazuje Varcie Dokumentów, Biurka
+    /// i Pobranych — bez tego wiersza wyniki były po prostu uboższe, bez wyjaśnienia.
+    private var bezZgodyNaPliki: Bool {
+        Settings.shared.szukajPlikow && WyszukiwaniePlikow.dostepPrzyStarcie == false
+            && !WyszukiwaniePlikow.pelnyDostepPrzyStarcie
+    }
+
+    private var wierszZgodyNaPliki: some View {
+        SymbolRow(symbol: "lock.open", title: "Szukaj też w Dokumentach, na Biurku i w Pobranych",
+                  subtitle: "Wymaga zgody na Pliki i foldery — kliknij, aby ją nadać") {
+            StartMenu.shared.hide()
+            if WyszukiwaniePlikow.maDostep() == nil {
+                WyszukiwaniePlikow.poprosODostep()      // macOS zapyta o każdy folder
+            } else {
+                openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")
+            }
+        }
+        .padding(.top, 8)
     }
 
     @ViewBuilder
@@ -708,7 +723,7 @@ struct StartMenuView: View {
         m.insertItem(.separator(), at: 1)
         m.addItem(.separator())
         m.addItem(ActionItem("Zakończ Vartę", symbol: "xmark.circle") { NSApp.terminate(nil) })
-        m.addItem(ActionItem("Przywróć paski macOS i zakończ", symbol: "dock.rectangle") {
+        m.addItem(ActionItem("Przywróć Dock i pasek menu, zakończ Vartę", symbol: "dock.rectangle") {
             Power.restoreBarsAndQuit()
         })
         return m

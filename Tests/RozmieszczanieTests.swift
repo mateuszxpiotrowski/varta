@@ -112,4 +112,27 @@ func rozmieszczanieTests() {
         Check.that("wszystkie kroki mieszczą się w ekranie",
                    Uklady.wbudowane.flatMap(\.kroki).allSatisfy { $0 == $0.poprawiony || abs($0.x + $0.w - 1) < 1e-9 })
     }
+
+    Check.suite("Rozmieszczanie: układy z pliku") {
+        Check.that("układ bez kroków odpada (edytor by się wywrócił)", Geometria.krokiZPliku([]) == nil)
+        let dziesiec = (0..<10).map { _ in Prostokat(0, 0, 0.5, 1) }
+        Check.equal("najwyżej 8 kroków, jak w edytorze", Geometria.krokiZPliku(dziesiec)?.count, 8)
+        Check.equal("kroki poprawione do ekranu", Geometria.krokiZPliku([Prostokat(-1, 0, 3, 1)]),
+                    [Prostokat(-1, 0, 3, 1).poprawiony])
+    }
+
+    Check.suite("Rozmieszczanie: miejsce na pasek Varty") {
+        // AppKit, y w górę. Drugi monitor 1920×1080 bez Docka: visibleFrame to cały ekran
+        // bez paska menu (25 pt u góry).
+        let ekran = CGRect(x: 1680, y: 0, width: 1920, height: 1080)
+        let widoczny = CGRect(x: 1680, y: 0, width: 1920, height: 1055)
+        Check.equal("pasek Varty na ekranie bez Docka — obszar zaczyna się nad nim",
+                    Geometria.bezPaska(widoczny: widoczny, ekran: ekran, wysokoscPaska: 50),
+                    CGRect(x: 1680, y: 50, width: 1920, height: 1005))
+        Check.equal("bez paska na tym ekranie — bez zmian",
+                    Geometria.bezPaska(widoczny: widoczny, ekran: ekran, wysokoscPaska: nil), widoczny)
+        let zDockiem = CGRect(x: 1680, y: 54, width: 1920, height: 1001)
+        Check.equal("Dock zarezerwował już miejsce — bez podwójnego odejmowania",
+                    Geometria.bezPaska(widoczny: zDockiem, ekran: ekran, wysokoscPaska: 50), zDockiem)
+    }
 }

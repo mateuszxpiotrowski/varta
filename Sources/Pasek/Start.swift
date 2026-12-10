@@ -105,18 +105,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         glowny = PasekEkranu(ekran: barScreenFrame, nazwa: "główny")
         positionBar()
+        Integracja.zgodnijDock(wysokoscPaska: Settings.shared.barHeight)
+        PilnowanieDolu.shared.odswiez()
 
         StartMenu.shared.setup()
         Settings.shared.onHotKeyChange = { [weak self] in
+            // Kolejność ma znaczenie: stary skrót menu Start schodzi, rozmieszczanie zwalnia
+            // nową kombinację, jeśli trzymał ją któryś układ (teraz to konflikt z menu Start),
+            // i dopiero wtedy menu Start ją bierze. Odwrotnie rejestracja menu Start padała
+            // na zajętej kombinacji, a układ i tak ją oddawał — nie działał żaden z dwóch.
+            self?.hotKey = nil
+            Rozmieszczanie.shared.zarejestruj()
             self?.installHotKey()
-            Rozmieszczanie.shared.zarejestruj()   // konflikt z menu Start mógł się zmienić
         }
         installHotKey()
+        // Przełącznik przed rozmieszczaniem: ⌘Tab należy do niego, nawet gdyby któryś
+        // układ miał zapisany ten sam skrót (rozmieszczanie i tak go pomija — `konflikt`).
+        PrzelacznikOkien.shared.zarejestruj()
         Rozmieszczanie.shared.zarejestruj()
+        ReturnWFinderze.shared.start()
+        NieUsypiaj.shared.posprzatajPoPoprzednim()
         if Settings.shared.szukajPlikow { WyszukiwaniePlikow.shared.odswiezOstatnie() }
-        WyszukiwaniePlikow.zainstalujDiagnostyke()
-        DiagnostykaWyszukiwania.zainstaluj()
-        WyszukiwaniePlikow.dostepPrzyStarcie = WyszukiwaniePlikow.maDostep() == true
+        // W tle: sprawdzenie czyta Dokumenty, Biurko i Pobrane, a gdy macOS zapomniał zgodę
+        // (przebudowa z podpisem ad hoc, `tccutil reset`), każde czytanie czeka na odpowiedź
+        // w oknie zgody — na głównym wątku pasek stał zamrożony, dopóki ktoś nie kliknął.
+        DispatchQueue.global(qos: .utility).async {
+            let dostep = WyszukiwaniePlikow.maDostep() == true
+            DispatchQueue.main.async { WyszukiwaniePlikow.dostepPrzyStarcie = dostep }
+        }
         WyszukiwaniePlikow.pelnyDostepPrzyStarcie = WyszukiwaniePlikow.maPelnyDostep()
         WyszukiwaniePlikow.poNowejZgodzie = { Power.uruchomPonownie() }
         if Settings.shared.szukajPlikow && !UserDefaults.standard.bool(forKey: WyszukiwaniePlikow.kluczZapytano) {
@@ -126,11 +142,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Przy starcie i po każdej zmianie przełączników (pierwsza wartość przychodzi od razu).
         spotlightWatch = Settings.shared.$zamiastSpotlight
             .combineLatest(Settings.shared.$klawiszSpotlight)
-            .sink { _ in DispatchQueue.main.async { ZamiastSpotlight.zastosuj() } }
+            .sink { _ in
+                DispatchQueue.main.async {
+                    // Jak przy skrócie menu Start: najpierw zwalniamy, potem rozmieszczanie
+                    // przelicza konflikty z ⌘Spacją i F18, na końcu Varta je bierze.
+                    ZamiastSpotlight.przywroc()
+                    Rozmieszczanie.shared.zarejestruj()
+                    ZamiastSpotlight.zastosuj()
+                }
+            }
 
         // @Published zgłasza zmianę przed zapisem wartości, stąd przeskok na następny obieg.
         settingsWatch = Settings.shared.$barHeight.sink { [weak self] _ in
-            DispatchQueue.main.async { self?.positionBar() }
+            DispatchQueue.main.async {
+                self?.positionBar()
+                PilnowanieDolu.shared.sprawdzWszystkie()
+            }
         }
         // Osobno i z opóźnieniem: przeskalowanie Docka to jego restart, a suwak
         // zgłasza zmianę co piksel.
@@ -153,6 +180,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for nazwa in [NSWorkspace.activeSpaceDidChangeNotification,
                       NSWorkspace.didActivateApplicationNotification] {
             nc.addObserver(forName: nazwa, object: nil, queue: .main) { [weak self] _ in
+                if nazwa == NSWorkspace.activeSpaceDidChangeNotification {
+                    self?.wszystkie.forEach { $0.nowaPrzestrzen() }
+                }
                 self?.sprawdzPelnyEkran(zOpoznieniami: true, zrodlo: nazwa.rawValue)
             }
         }
@@ -190,6 +220,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// macOS i zakończ".
     func applicationWillTerminate(_ notification: Notification) {
         ZamiastSpotlight.przywroc()
+        PrzelacznikOkien.shared.przywroc()          // systemowe ⌘Tab wraca
+        NieUsypiaj.shared.przywrocPrzyZamknieciu()  // usypianie po zamknięciu klapy wraca
     }
 
     /// `kill`, wylogowanie przez launchd, przebudowa przez `make` — SIGTERM domyślnie
@@ -209,6 +241,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// odświeżamy kilka razy i za każdym razem stosujemy go od nowa — nawet gdy
     /// „pełny ekran" się nie zmienił, bo panel mógł zostać zdjęty bez naszej wiedzy.
     private func przywrocPoPowrocie() {
+        // Odstępy między próbami narosłe w czasie blokady (panel „wystawiony", ale nierysowany
+        // przy wygaszonych ekranach) nie mogą wstrzymać tych czterech sprawdzeń.
+        wszystkie.forEach { $0.nowaPrzestrzen() }
         for po in [0.0, 0.5, 1.5, 3.0] {
             DispatchQueue.main.asyncAfter(deadline: .now() + po) { [weak self] in
                 self?.sprawdzPelnyEkran(wymus: true, zrodlo: "powrót z blokady")
@@ -225,9 +260,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                    zrodlo: String = "start") {
         if zOpoznieniami {
             // Animacja przejścia trwa około sekundy; sprawdzamy w jej trakcie i po niej.
+            // Dwa ostatnie sprawdzenia wymuszone: sprawdzają też, czy pasek naprawdę jest na
+            // bieżącym biurku, a nie tylko czy zmienił się stan pełnego ekranu.
             for po in [0.4, 1.2, 2.5] {
                 DispatchQueue.main.asyncAfter(deadline: .now() + po) { [weak self] in
-                    self?.sprawdzPelnyEkran(zrodlo: "\(zrodlo) +\(po)s")
+                    self?.sprawdzPelnyEkran(wymus: po > 1, zrodlo: "\(zrodlo) +\(po)s")
                 }
             }
         }
@@ -330,6 +367,46 @@ final class PasekEkranu {
     private var chowaSie = false
     private var kursorPozaOd: Date?
     private static let zwlokaChowania: TimeInterval = 1.5
+    /// Od kiedy pasek poza pełnym ekranem nie jest rysowany — patrz `zastosuj`.
+    private var niewidocznyOd: Date?
+    /// Ponowne wystawienia z rzędu, po których pasek dalej nie był rysowany, i chwila
+    /// ostatniego — kolejne idą coraz rzadziej (`Reguly.przerwaPrzedProba`).
+    private var nieudanePonowienia = 0
+    private var ostatniePonowienie: Date?
+
+    /// Zmiana biurka: stan z poprzedniego nic nie mówi o bieżącym — próby od nowa.
+    ///
+    /// Pasek wysunięty od krawędzi w pełnym ekranie zostaje przypisany do biurka tamtej
+    /// aplikacji. Po przejściu na inne biurko AppKit dalej uważa go za wystawiony, więc
+    /// `orderFront` nic nie zmienia, a serwer okien go nie rysuje — wracał dopiero ze
+    /// strażnikiem, po 1–60 s. Między dwiema aplikacjami na pełnym ekranie było gorzej:
+    /// „widoczny" pasek nie wysuwał się na nowej, bo krawędź uważała go za wysunięty.
+    /// Dlatego zdejmujemy go od razu, a `zastosuj` wystawia go na nowym biurku od zera.
+    func nowaPrzestrzen() {
+        nieudanePonowienia = 0
+        ostatniePonowienie = nil
+        niewidocznyOd = nil
+        if pelnyEkran && panel.isVisible {
+            dziennikPaska.notice("\(self.nazwa, privacy: .public): zmiana biurka z wysuniętym paskiem — zdejmuję go z poprzedniego")
+            panel.orderOut(nil)
+            panel.alphaValue = 1
+            chowaSie = false
+            kursorPozaOd = nil
+        }
+        // Po przejściu sprawdzamy od razu, czy pasek, który ma być widoczny, naprawdę jest
+        // rysowany — bez sekundy zwłoki, jaką daje sobie strażnik.
+        for po in [0.6, 1.4] { dopilnujRysowania(po: po) }
+    }
+
+    private func dopilnujRysowania(po opoznienie: Double) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + opoznienie) { [weak self] in
+            guard let self, !self.pelnyEkran, !self.chowaSie, self.panel.isVisible,
+                  !self.rysowanyNaEkranie else { return }
+            dziennikPaska.notice("\(self.nazwa, privacy: .public): po zmianie biurka pasek nierysowany (+\(opoznienie)s) — wystawiam ponownie")
+            self.panel.orderOut(nil)
+            self.ustaw()
+        }
+    }
 
     init(ekran: NSRect, nazwa: String) {
         self.ekran = ekran
@@ -347,10 +424,27 @@ final class PasekEkranu {
         NSRect(x: ekran.minX, y: ekran.minY, width: ekran.width, height: Config.barHeight)
     }
 
+    /// Czy serwer okien naprawdę rysuje pasek na bieżącym biurku. `isVisible` z AppKitu
+    /// mówi tylko, że okno jest wystawione: po przejściu z aplikacji na pełnym ekranie na
+    /// zwykłe biurko pasek bywał „widoczny" dla AppKitu, a na ekranie go nie było —
+    /// strażnik uznawał wtedy, że wszystko gra, i pasek nie wracał.
+    private var rysowanyNaEkranie: Bool {
+        guard panel.isVisible,
+              let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(panel.windowNumber))
+                as? [[String: Any]],
+              let okno = info.first else { return false }
+        return (okno[kCGWindowIsOnscreen as String] as? Bool) ?? false
+    }
+
     func ustaw() {
         guard ekran.width > 0, ekran.height > 0 else { return }
         panel.setFrame(ramka, display: true)
-        if !pelnyEkran && !chowaSie { panel.orderFrontRegardless() }
+        if !pelnyEkran && !chowaSie {
+            // Przy „Ogranicz ruch" pasek w pełnym ekranie znika przez przezroczystość —
+            // poza nim musi być zawsze w pełni widoczny.
+            panel.alphaValue = 1
+            panel.orderFrontRegardless()
+        }
     }
 
     /// Wynik sprawdzenia pełnego ekranu dla tego ekranu. `nil` — aplikacja nie
@@ -372,14 +466,48 @@ final class PasekEkranu {
             panel.orderOut(nil)
             kursorPozaOd = nil
         } else {
-            let naMiejscu = panel.isVisible && panel.frame == ramka
+            let wystawiony = panel.isVisible
+            let rysowany = rysowanyNaEkranie
+            let naMiejscu = rysowany && panel.frame == ramka
             if zmiana {
                 dziennikPaska.notice("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): wyjście z pełnego ekranu — pokazuję pasek")
+                // Wystawiony, a nierysowany — wciąż przypisany do biurka pełnego ekranu
+                // (gdy powiadomienie o zmianie biurka nie przyszło). Samo `orderFront` nic
+                // by nie dało.
+                if wystawiony && !rysowany { panel.orderOut(nil) }
             } else if naMiejscu {
+                niewidocznyOd = nil
+                nieudanePonowienia = 0
+                ostatniePonowienie = nil
                 return
+            } else if wystawiony && !rysowany {
+                // Wystawiony, a nierysowany: chwilę po przełączeniu biurek okno bywa jeszcze
+                // w drodze — działamy dopiero, gdy trwa to dłużej niż sekundę.
+                let teraz = Date()
+                guard let od = niewidocznyOd else { niewidocznyOd = teraz; return }
+                guard teraz.timeIntervalSince(od) >= 1 else { return }
+                // Gdy ponowne wystawienie nie pomaga (biurko z nierozpoznanym pełnym ekranem),
+                // próbujemy coraz rzadziej i do dziennika piszemy tylko pierwszą próbę —
+                // wcześniej co 4 s przez cały film na pełnym ekranie.
+                if let t = ostatniePonowienie,
+                   teraz.timeIntervalSince(t) < Reguly.przerwaPrzedProba(nieudane: nieudanePonowienia) { return }
+                if nieudanePonowienia == 0 {
+                    dziennikPaska.error("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): pasek wystawiony, ale nierysowany poza pełnym ekranem (ramka=\(NSStringFromRect(self.panel.frame), privacy: .public)) — wystawiam od nowa")
+                } else {
+                    dziennikPaska.debug("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): pasek dalej nierysowany — próba \(self.nieudanePonowienia + 1)")
+                }
+                ostatniePonowienie = teraz
+                nieudanePonowienia += 1
+                // Okno „widoczne" na innym biurku: samo orderFront nic nie zmienia, bo dla
+                // AppKitu już jest wystawione. Zdjęcie i ponowne wystawienie przypina je
+                // do bieżącego biurka.
+                panel.orderOut(nil)
             } else {
-                dziennikPaska.error("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): pasek był niewidoczny poza pełnym ekranem (widoczny=\(self.panel.isVisible), ramka=\(NSStringFromRect(self.panel.frame), privacy: .public)) — przywracam")
+                // Zdjęty z ekranu (blokada, uśpienie) albo w złym miejscu — wraca od razu;
+                // tu nie ma żadnej przeprowadzki między biurkami, na którą trzeba czekać.
+                dziennikPaska.notice("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): pasek \(wystawiony ? "w złym miejscu" : "zdjęty z ekranu", privacy: .public) (ramka=\(NSStringFromRect(self.panel.frame), privacy: .public)) — wystawiam od nowa")
             }
+            niewidocznyOd = nil
             chowaSie = false
             kursorPozaOd = nil
             ustaw()
@@ -419,12 +547,15 @@ final class PasekEkranu {
         let cel = ramka
         chowaSie = false
         dziennikPaska.notice("krawędź (\(self.nazwa, privacy: .public)): wysuwam pasek")
-        panel.setFrame(cel.offsetBy(dx: 0, dy: -cel.height), display: false)
+        // „Ogranicz ruch": pasek nie wjeżdża, tylko się pojawia (przenikanie).
+        let bezRuchu = OgraniczonyRuch.wlaczony
+        panel.setFrame(bezRuchu ? cel : cel.offsetBy(dx: 0, dy: -cel.height), display: false)
+        if bezRuchu { panel.alphaValue = 0 }
         panel.orderFrontRegardless()
         NSAnimationContext.runAnimationGroup { ctx in
-            ctx.duration = 0.16
+            ctx.duration = bezRuchu ? 0.12 : 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            panel.animator().setFrame(cel, display: true)
+            if bezRuchu { panel.animator().alphaValue = 1 } else { panel.animator().setFrame(cel, display: true) }
         }
     }
 
@@ -432,11 +563,19 @@ final class PasekEkranu {
         guard !chowaSie else { return }
         chowaSie = true
         let cel = ramka
+        let bezRuchu = OgraniczonyRuch.wlaczony
         NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.16
+            ctx.duration = bezRuchu ? 0.12 : 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().setFrame(cel.offsetBy(dx: 0, dy: -cel.height), display: true)
+            if bezRuchu {
+                panel.animator().alphaValue = 0
+            } else {
+                panel.animator().setFrame(cel.offsetBy(dx: 0, dy: -cel.height), display: true)
+            }
         }, completionHandler: { [weak self] in
+            // Przezroczystość wraca zawsze — inaczej pasek po wyjściu z pełnego ekranu
+            // zostałby niewidoczny.
+            self?.panel.alphaValue = 1
             guard let self, self.chowaSie else { return }   // w międzyczasie znów wysunięty
             self.chowaSie = false
             // Tylko jeśli nadal jest pełny ekran — po wyjściu pasek ma zostać.
@@ -448,6 +587,8 @@ final class PasekEkranu {
     }
 }
 
+// Narzędzie do animacji w dokumentacji (Narzedzia/Pokaz) ma własny punkt wejścia.
+#if !POKAZ
 @main
 struct VartaMain {
     static func main() {
@@ -460,3 +601,4 @@ struct VartaMain {
         app.run()
     }
 }
+#endif

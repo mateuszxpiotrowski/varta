@@ -73,6 +73,22 @@ func pylTests() {
         Check.that("pod koniec lotu drobiny gasną", srodek.allSatisfy { $0.alfa < 0.5 })
     }
 
+    Check.suite("Pył: siatka przykrywa cały obraz") {
+        // Karta podglądu 162×100 przy boku 2,98: zaokrąglenie do najbliższej dawało 54 kolumny,
+        // czyli 160,9 pt — pas przy prawej krawędzi znikał w pierwszej klatce.
+        let bok: CGFloat = 2.98
+        let s = Pyl.siatka(dla: CGSize(width: 162, height: 100), bok: bok)
+        Check.that("kolumny sięgają prawej krawędzi", CGFloat(s.szer) * bok >= 162, "\(s.szer)")
+        Check.that("rzędy sięgają górnej krawędzi", CGFloat(s.wys) * bok >= 100, "\(s.wys)")
+        Check.that("najwyżej jedna kolumna i rząd nadwyżki",
+                   CGFloat(s.szer - 1) * bok < 162 && CGFloat(s.wys - 1) * bok < 100)
+        let ikona = Pyl.siatka(dla: CGSize(width: 28, height: 28), bok: 2)
+        Check.that("ikona dzielona bez reszty — bez pustej kolumny", ikona.szer == 14 && ikona.wys == 14,
+                   "\(ikona)")
+        let wlos = Pyl.siatka(dla: CGSize(width: 2 * 54.0000001, height: 4), bok: 2)
+        Check.equal("błąd zaokrąglenia nie dokłada kolumny", wlos.szer, 54)
+    }
+
     Check.suite("Pył: kiedy ikona znika z paska") {
         typealias P = (id: String, sciezka: String?)
         let safari: P = ("/Applications/Safari.app", "/Applications/Safari.app")

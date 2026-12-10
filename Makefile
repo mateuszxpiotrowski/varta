@@ -4,6 +4,8 @@
 #   make test         testy (kursory, koło menu, reguły paska, geometria okien)
 #   make certyfikat   jednorazowo: własny certyfikat, żeby zgody przeżywały przebudowy
 #   make ikona        narysuj ikonę od nowa
+#   make wersja       następny numer wersji 0.5.N.rr.mm.dd do Info.plist (przed commitem i tagiem)
+#   make pokaz        animacje funkcji do README (docs/*.gif); wybrane: make pokaz SCENY="pasek pyl"
 #   make clean
 #
 # Integracją z systemem (Dock, pasek menu, zgody) zajmuje się sama aplikacja:
@@ -16,7 +18,7 @@ KEYCH   := $(HOME)/Library/Keychains/login.keychain-db
 SRC     := $(wildcard Sources/Pasek/*.swift Sources/Kursory/*.swift Sources/Rozmieszczanie/*.swift \
                      Sources/Wyszukiwanie/*.swift)
 # Testy kompilują tylko kod bez interfejsu: czystą logikę paska i silnik kursorów.
-TESTSRC := Sources/Pasek/Reguly.swift Sources/Pasek/Nawigacja.swift Sources/Pasek/Pyl.swift Sources/Pasek/Szukanie.swift Sources/Pasek/Pliki.swift \
+TESTSRC := Sources/Pasek/Reguly.swift Sources/Pasek/Nawigacja.swift Sources/Pasek/Grono.swift Sources/Pasek/Swieta.swift Sources/Pasek/Terminy.swift Sources/Pasek/Rozmowy.swift Sources/Pasek/Pyl.swift Sources/Pasek/ListaOstatnich.swift Sources/Pasek/Szukanie.swift Sources/Pasek/Pliki.swift \
            Sources/Rozmieszczanie/Geometria.swift Sources/Wyszukiwanie/Silnik.swift $(addprefix Sources/Kursory/,CursorAPI.swift CursorDecoder.swift \
            CursorStore.swift BuiltInCursors.swift RadialMenu.swift FinderWheel.swift CapeFile.swift \
            WheelAction.swift Kursory.swift)
@@ -27,7 +29,7 @@ TESTSRC := Sources/Pasek/Reguly.swift Sources/Pasek/Nawigacja.swift Sources/Pase
 SDK     ?= $(wildcard /Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk)
 SWIFTC  := xcrun swiftc $(if $(SDK),-sdk $(SDK)) -O -target arm64-apple-macos13.0
 
-.PHONY: all build install test ikona certyfikat usun-certyfikat clean
+.PHONY: all build install test ikona pokaz certyfikat usun-certyfikat clean wersja
 
 all: install
 
@@ -56,8 +58,21 @@ test:
 	@$(SWIFTC) Tests/*.swift $(TESTSRC) -o build/tests/varta-tests 2>build/tests/kompilacja.log || (grep -A6 "error:" build/tests/kompilacja.log; exit 1)
 	@build/tests/varta-tests
 
+# Wersja: <główna>.<N>.<rr>.<mm>.<dd> — N to kolejna zmiana dnia, liczona z tagów v*.
+wersja:
+	@Narzedzia/wersja.sh
+
 ikona:
 	swift Narzedzia/ikona.swift
+
+# Animacje do README: makiety ekranu renderowane poza ekranem, bez tapety i danych z tego Maca.
+# Kod Varty (bez @main, -D POKAZ) + Narzedzia/Pokaz; GIF-y skleja ffmpeg (brew install ffmpeg).
+POKAZ := $(wildcard Narzedzia/Pokaz/*.swift)
+pokaz: $(SRC) $(POKAZ)
+	@mkdir -p build/pokaz docs
+	@xcrun swiftc $(if $(SDK),-sdk $(SDK)) -Onone -target arm64-apple-macos13.0 -D POKAZ $(SRC) $(POKAZ) \
+	  -o build/pokaz/render 2>build/pokaz/kompilacja.log || (grep -A6 "error:" build/pokaz/kompilacja.log; exit 1)
+	@build/pokaz/render $(SCENY)
 
 # Podpis ad-hoc to sam hash binarki, więc każda przebudowa = nowa tożsamość = utrata zgód.
 # Własny certyfikat daje stałą tożsamość. Zaufanie w domenie użytkownika — bez sudo.

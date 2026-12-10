@@ -16,6 +16,9 @@ struct ZasobnikPrzycisk<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @ObservedObject private var settings = Settings.shared
     @State private var lewo: CGFloat = 0
+    /// Ustawiona, gdy przycisk leży w panelu pod strzałką ˄ — jego menu otwiera się wtedy
+    /// nad strzałką, a panel się zamyka.
+    @Environment(\.kotwicaZasobnika) private var kotwica
 
     init(help: String, menu: @escaping () -> NSMenu,
          @ViewBuilder content: @escaping () -> Content) {
@@ -44,6 +47,12 @@ struct ZasobnikPrzycisk<Content: View>: View {
         // nakładka do klikania zabierała mu najechanie kursorem — stąd brak podświetlenia.
         .background(LewaKrawedz(x: $lewo))
         .onTapGesture {
+            if let kotwica {
+                // Najpierw zamknąć menu ze strzałką — dwa menu naraz macOS nie pokaże.
+                PrzepelnienieZasobnika.zamknij()
+                DispatchQueue.main.async { otworz(kotwica.x, kotwica.ekran) }
+                return
+            }
             let ekran = ekranPodKursorem
             otworz(ekran.minX + lewo, ekran)
         }
@@ -161,7 +170,7 @@ enum Pobrane {
             let brak = NSMenuItem(title: "Varta nie ma dostępu do folderu Pobrane", action: nil, keyEquivalent: "")
             brak.isEnabled = false
             m.addItem(brak)
-            m.addItem(ActionItem("Nadaj dostęp…", symbol: "lock.open") {
+            m.addItem(ActionItem("Nadaj zgodę…", symbol: "lock.open") {
                 openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_FilesAndFolders")
             })
         }
@@ -273,8 +282,8 @@ enum Kosz {
                 m.addItem(naglowek(liczba == 0 ? "Kosz jest pusty" : "W Koszu: \(liczba) \(odmiana(liczba))"))
             }
             if !pusty {
-                m.addItem(naglowek("Ostatnio usunięte widać z pełnym dostępem do dysku"))
-                m.addItem(ActionItem("Nadaj dostęp…", symbol: "lock.open") {
+                m.addItem(naglowek("Lista ostatnio usuniętych wymaga Pełnego dostępu do dysku"))
+                m.addItem(ActionItem("Nadaj zgodę…", symbol: "lock.open") {
                     openSettings("com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles")
                 })
             }
@@ -443,4 +452,89 @@ enum Zasobnik {
         dodaj("Wyloguj…", "rectangle.portrait.and.arrow.right", Power.logout)
         return m
     }
+}
+
+// MARK: Strzałka ˄ — ikony schowane z zasobnika
+
+struct KotwicaZasobnika {
+    let x: CGFloat
+    let ekran: NSRect
+}
+
+private struct KluczKotwicyZasobnika: EnvironmentKey {
+    static let defaultValue: KotwicaZasobnika? = nil
+}
+
+extension EnvironmentValues {
+    var kotwicaZasobnika: KotwicaZasobnika? {
+        get { self[KluczKotwicyZasobnika.self] }
+        set { self[KluczKotwicyZasobnika.self] = newValue }
+    }
+}
+
+/// Przycisk zasobnika po ikonie — ten sam na pasku i w panelu pod strzałką.
+struct IkonaZasobnikaWidok: View {
+    let ikona: IkonaZasobnika
+    @ObservedObject var model = AppModel.shared
+
+    var body: some View {
+        switch ikona {
+        case .nieUsypiaj: NieUsypiajButton()
+        case .siec: SiecButton(model: model)
+        case .glosnosc: GlosnoscButton()
+        case .bateria: if let b = model.battery { BateriaButton(bateria: b) }
+        }
+    }
+}
+
+extension IkonaZasobnika {
+    /// Które ikony w ogóle są: tabletka, gdy włączona w ustawieniach, bateria — gdy Mac ją ma.
+    @MainActor static var dostepne: Set<IkonaZasobnika> {
+        var s: Set<IkonaZasobnika> = [.siec, .glosnosc]
+        if Settings.shared.showNieUsypiaj { s.insert(.nieUsypiaj) }
+        if AppModel.shared.battery != nil { s.insert(.bateria) }
+        return s
+    }
+}
+
+/// Strzałka ˄ przed ikonami zasobnika — jak w Windows: klik pokazuje nad paskiem rząd
+/// schowanych ikon, a klik w którąś otwiera jej zwykłe menu.
+struct StrzalkaZasobnika: View {
+    let schowane: [IkonaZasobnika]
+
+    var body: some View {
+        ZasobnikPrzycisk(help: "Pokaż ukryte ikony", otworz: { x, ekran in
+            PrzepelnienieZasobnika.pokaz(schowane, x: x, ekran: ekran)
+        }) {
+            Image(systemName: "chevron.up")
+                .font(.system(size: 11, weight: .semibold))
+        }
+    }
+}
+
+enum PrzepelnienieZasobnika {
+    private static weak var menu: NSMenu?
+
+    static func pokaz(_ ikony: [IkonaZasobnika], x: CGFloat, ekran: NSRect) {
+        let kotwica = KotwicaZasobnika(x: x, ekran: ekran)
+        let widok = HStack(spacing: 2) {
+            ForEach(ikony) { IkonaZasobnikaWidok(ikona: $0) }
+        }
+        .padding(.horizontal, 6)
+        .environment(\.kotwicaZasobnika, kotwica)
+        let host = NSHostingView(rootView: widok)
+        host.frame.size = host.fittingSize
+        let pozycja = NSMenuItem()
+        pozycja.view = host
+        let m = NSMenu()
+        m.addItem(pozycja)
+        m.addItem(.separator())
+        m.addItem(ActionItem("Wybierz ikony na pasku…", symbol: "slider.horizontal.3") {
+            SettingsWindow.shared.show()
+        })
+        menu = m
+        popUpAboveBar(m, x: x, ekran: ekran)
+    }
+
+    static func zamknij() { menu?.cancelTracking() }
 }

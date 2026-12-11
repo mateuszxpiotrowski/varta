@@ -100,6 +100,20 @@ enum Reguly {
         odDolu > wysokoscPaska + 8
     }
 
+    /// Po jakim czasie odczyt „nie pełny ekran" na pełnoekranowym biurku uznajemy za prawdziwy.
+    /// Przejście między dwiema aplikacjami na pełnym ekranie trwa krócej.
+    static let zwlokaWyjscia: TimeInterval = 0.6
+    static func wyjsciePotwierdzone(po czas: TimeInterval) -> Bool { czas >= zwlokaWyjscia - 0.05 }
+
+    /// Czy powtórzyć przełączenie na okno, które chwilę po poleceniu dalej nie jest na ekranie.
+    /// `naEkranie`: `nil` — okna już nie ma. `przedtem`/`teraz`: aplikacja na wierzchu w chwili
+    /// kliknięcia i teraz; jeśli to teraz jakaś trzecia, użytkownik poszedł gdzie indziej
+    /// i nie wolno go stamtąd zabierać.
+    static func ponowicPrzelaczenie(naEkranie: Bool?, schowana: Bool,
+                                    cel: pid_t, przedtem: pid_t?, teraz: pid_t?) -> Bool {
+        naEkranie == false && !schowana && (teraz == nil || teraz == cel || teraz == przedtem)
+    }
+
     /// Ile odczekać przed kolejnym ponownym wystawieniem paska, który mimo wystawienia nie
     /// jest rysowany. Pierwsza próba od razu; gdy nie pomaga — 4, 8, 16, 32 s, najwyżej
     /// minuta. Nie pomaga na przykład na biurku z aplikacją na pełnym ekranie, którego

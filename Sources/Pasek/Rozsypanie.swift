@@ -11,10 +11,11 @@ enum Rozsypanie {
     /// Okna trwających animacji — trzymane, dopóki pył nie zgaśnie.
     private static var trwajace: Set<NSPanel> = []
 
-    /// Czy animować — tylko przełącznik w ustawieniach Varty. Systemowego „Ogranicz ruch"
-    /// celowo nie słuchamy: włączone u użytkownika, który wprost poprosił o tę animację,
-    /// wyłączało ją po cichu.
-    static var wlaczone: Bool { Settings.shared.animacjaZnikania && !OgraniczonyRuch.wlaczony }
+    /// Czy animować — rozstrzyga wyłącznie przełącznik w ustawieniach Varty. „Ogranicz ruch"
+    /// decyduje tylko o jego wartości początkowej (`Settings.domyslnieAnimacjaZnikania`).
+    /// Sprawdzane także tutaj wyłączało pył po cichu komuś, kto ma przełącznik włączony:
+    /// w ustawieniach „tak", na ekranie nic.
+    static var wlaczone: Bool { Settings.shared.animacjaZnikania }
 
     /// `ramka` — miejsce obrazu na ekranie (współrzędne ekranu AppKit, y w górę).
     static func pokaz(obraz: NSImage, ramka: NSRect) {
@@ -55,7 +56,8 @@ enum Rozsypanie {
                               drobiny: drobiny, bok: bok)
         okno.contentView = widok
         okno.orderFrontRegardless()
-        dziennikPaska.info("rozsypanie: \(drobiny.count) drobin w \(NSStringFromRect(ramka), privacy: .public)")
+        // `.notice`, nie `.info`: te drugie nie trafiają na dysk i w `log show` ich nie ma.
+        dziennikPaska.notice("rozsypanie: \(drobiny.count) drobin w \(NSStringFromRect(ramka), privacy: .public)")
         trwajace.insert(okno)
         widok.start { [weak okno] in
             guard let okno else { return }

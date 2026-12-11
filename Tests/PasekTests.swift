@@ -146,10 +146,25 @@ func pasekTests() {
                        == CGRect(x: 0, y: -900, width: 1440, height: 900))
         Check.that("kursor na samej krawędzi wysuwa pasek", Reguly.kursorPrzyKrawedzi(odDolu: 0.5))
         Check.that("kursor 5 pt nad krawędzią nie wysuwa", !Reguly.kursorPrzyKrawedzi(odDolu: 5))
+        Check.that("pojedynczy odczyt w trakcie przejścia nie kończy pełnego ekranu",
+                   !Reguly.wyjsciePotwierdzone(po: 0) && !Reguly.wyjsciePotwierdzone(po: 0.4))
+        Check.that("odczyt powtórzony po zwłoce już tak", Reguly.wyjsciePotwierdzone(po: Reguly.zwlokaWyjscia))
         Check.equal("pierwsze ponowne wystawienie paska od razu", Reguly.przerwaPrzedProba(nieudane: 0), 0)
         Check.equal("po nieudanym — 4 s", Reguly.przerwaPrzedProba(nieudane: 1), 4)
         Check.equal("potem coraz rzadziej", Reguly.przerwaPrzedProba(nieudane: 3), 16)
         Check.equal("najwyżej co minutę", Reguly.przerwaPrzedProba(nieudane: 40), 60)
+    }
+
+    Check.suite("Przełączenie na okno: kiedy powtórzyć") {
+        func ponowic(_ naEkranie: Bool?, schowana: Bool = false, teraz: pid_t?) -> Bool {
+            Reguly.ponowicPrzelaczenie(naEkranie: naEkranie, schowana: schowana, cel: 7, przedtem: 3, teraz: teraz)
+        }
+        Check.that("okno już na ekranie — nie", !ponowic(true, teraz: 7))
+        Check.that("dalej poprzednia aplikacja — tak", ponowic(false, teraz: 3))
+        Check.that("aplikacja aktywna, ale okna nie widać — tak", ponowic(false, teraz: 7))
+        Check.that("użytkownik poszedł do trzeciej aplikacji — nie", !ponowic(false, teraz: 9))
+        Check.that("okno zamknięte — nie", !ponowic(nil, teraz: 3))
+        Check.that("aplikacja schowana drugim kliknięciem — nie", !ponowic(false, schowana: true, teraz: 3))
     }
 
     Check.suite("Skróty globalne: co wolno zarejestrować") {

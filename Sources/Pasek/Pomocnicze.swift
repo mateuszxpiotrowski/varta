@@ -140,9 +140,19 @@ enum Power {
     }
 }
 
+/// Czy na ekranie nie ma teraz biurka: trwa blokada albo monitor śpi. Okno logowania zasłania
+/// wtedy wszystko, więc serwer okien nie rysuje paska — i tak ma być. Pytamy o stan za każdym
+/// razem, zamiast pamiętać go z powiadomień: zgubione „odblokowano" wyłączyłoby pilnowanie paska.
+enum EkranNiedostepny {
+    static var teraz: Bool {
+        let sesja = CGSessionCopyCurrentDictionary() as? [String: Any]
+        return (sesja?["CGSSessionScreenIsLocked"] as? Bool) == true || CGDisplayIsAsleep(CGMainDisplayID()) != 0
+    }
+}
+
 /// „Ogranicz ruch" z Ustawień systemowych → Dostępność → Wyświetlacz. Varta słucha go
-/// wszędzie, gdzie coś się rusza: grono podglądu, karuzela ⌘Tab, pył przy znikaniu
-/// i wysuwanie paneli (zamiast wysuwania — przenikanie).
+/// w gronie podglądu, karuzeli ⌘Tab i przy wysuwaniu paneli (zamiast wysuwania —
+/// przenikanie). Pył przy znikaniu ma własny przełącznik — patrz `Rozsypanie.wlaczone`.
 enum OgraniczonyRuch {
     static var wlaczony: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 }

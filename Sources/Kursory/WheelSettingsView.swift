@@ -98,11 +98,11 @@ private struct PermissionNotice: View {
     }
 
     private static let why = """
-        Bez niej aplikacja nie widzi przycisku poza własnym oknem. Dodaj Kursory do listy \
+        Bez niej aplikacja nie widzi przycisku poza własnym oknem. Dodaj Vartę do listy \
         i zostaw aplikację uruchomioną — złapie zgodę sama, bez restartu.
         """
     private static let stale = """
-        Jeśli Kursory są już zaznaczone, a ostrzeżenie nie znika, zgodę dostała poprzednia wersja: \
+        Jeśli Varta jest już zaznaczona, a ostrzeżenie nie znika, zgodę dostała poprzednia wersja: \
         system wiąże ją z podpisem aplikacji. Usuń wpis przyciskiem „−” i dodaj ponownie.
         """
 }

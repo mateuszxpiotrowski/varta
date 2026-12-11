@@ -298,7 +298,7 @@ In Settings each action can be switched off, reordered, renamed, given another i
 - **Otwórz w aplikacji** (Open with): opens the item, or the folder, in an app you choose.
 - **Własne polecenie** (Custom command): a shell command run with `zsh`. `%f` is the file or folder under the pointer, `%d` the folder where the menu was opened. Paths are quoted, so spaces and apostrophes in names are safe.
 
-The trigger is configurable: holding the left button (with an adjustable time), ⌥-click, or the middle button. The menu size is adjustable too. The menu does not open over other apps' windows, the menu bar or the Dock. Every use is logged in `~/Library/Application Support/Kursory/wheel.log` (press, detected target, moves, release distance, action), and a summary is shown in Settings.
+The trigger is configurable: holding the left button (with an adjustable time), ⌥-click, or the middle button. The menu size is adjustable too. The menu does not open over other apps' windows, the menu bar or the Dock. Every use is logged in `~/Library/Application Support/Varta/wheel.log` (detected target, moves, release distance, action), and a summary is shown in Settings. Ordinary clicks are not logged, and the log is rotated at 512 KB.
 
 ![Radial menu: a new folder on empty space, then a file moved to the Trash](docs/kolo-menu.gif)
 
@@ -323,7 +323,7 @@ Varta replaces the system cursors with your own files or built-in designs.
 
 ## Reduce Motion
 
-With Reduce Motion on (System Settings → Accessibility → Display) Varta does not animate movement. Preview circles stay in place, the ⌘Tab carousel jumps without scrolling, icons disappear without dust, and the Start menu and the full-screen taskbar fade in instead of sliding.
+With Reduce Motion on (System Settings → Accessibility → Display) Varta does not animate movement. Preview circles stay in place, the ⌘Tab carousel jumps without scrolling, and the Start menu and the full-screen taskbar fade in instead of sliding. The dust animation follows its own switch in Settings instead; with Reduce Motion on it is off until you turn it on.
 
 ## Settings
 
@@ -417,6 +417,7 @@ Private APIs, kept to a minimum:
 - `CGSRegisterCursorWithImages` and `CGSCopyRegisteredCursorImages` replace system cursors. macOS has no public API for that; Mousecape uses the same functions.
 - `CGSSetSymbolicHotKeyEnabled` turns the system ⌘Tab and Spotlight shortcuts off while Varta runs.
 - `_AXUIElementGetWindow` matches Accessibility windows to window server IDs.
+- `SLSCopyManagedDisplaySpaces` tells a full-screen Space from a regular one, so the taskbar does not flash between two full-screen apps.
 
 Because of them Varta cannot be sandboxed or sold on the App Store, and a macOS update can break them. Varta is developed and tested on macOS 26 and 27; the minimum supported version is 13.
 

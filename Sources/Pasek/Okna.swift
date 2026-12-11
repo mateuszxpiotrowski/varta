@@ -134,6 +134,13 @@ enum WindowList {
         return out
     }
 
+    /// Czy serwer okien rysuje to okno na bieżącym biurku. `nil` — takiego okna nie ma.
+    static func naEkranie(_ id: CGWindowID) -> Bool? {
+        guard let opis = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first
+        else { return nil }
+        return (opis[kCGWindowIsOnscreen as String] as? Bool) ?? false
+    }
+
     /// Czy aplikacja ma okno widoczne na bieżącej przestrzeni i czy jest ono pełnoekranowe.
     /// Sam CGWindowList, bez pytania aplikacji — tanie, więc wolno na głównym wątku przy kliku.
     static func naBiezacejPrzestrzeni(pid: pid_t) -> (widoczne: Bool, pelnoekranowe: Bool) {
@@ -482,6 +489,25 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
         }
     }
 
+    /// Serwer okien potrafi przyjąć przełączenie na okno z innego biurka i go nie wykonać
+    /// (widziane przy wyjściu z pełnego ekranu): klik w ikonę nic nie robił, pomagał dopiero
+    /// drugi. Po chwili sprawdzamy, czy okno jest na ekranie, i w razie czego powtarzamy —
+    /// raz. Samo przełączenie, bez `przywolaj`: ono wysyła aplikacji „otwórz ponownie",
+    /// a przeglądarka potrafi odpowiedzieć na to nowym oknem.
+    private static func dopilnujPrzelaczenia(pid: pid_t, id: CGWindowID, przedtem: pid_t?) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+            guard let app = NSRunningApplication(processIdentifier: pid),
+                  Reguly.ponowicPrzelaczenie(naEkranie: WindowList.naEkranie(id), schowana: app.isHidden,
+                                             cel: pid, przedtem: przedtem,
+                                             teraz: NSWorkspace.shared.frontmostApplication?.processIdentifier)
+            else { return }
+            dziennikPaska.notice("przełączenie na okno \(id) (\(app.localizedName ?? "?", privacy: .public)) bez skutku — ponawiam")
+            DispatchQueue.global(qos: .userInitiated).async {
+                PrywatneAPI.przelaczNaOkno(pid: pid, id: id)
+            }
+        }
+    }
+
     /// Podniesienie okna: najpierw aplikacja na wierzch, potem konkretne okno.
     /// Bez zgody na Dostępność zostaje samo przełączenie aplikacji — wyboru okna
     /// nie da się zrobić żadnym publicznym API.
@@ -492,6 +518,7 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
     /// zabierała na przestrzeń poprzedniego okna, a samo podniesienie nie zmienia przestrzeni.
     static func raise(_ w: WindowInfo, pid: pid_t) {
         guard let app = NSRunningApplication(processIdentifier: pid) else { return }
+        let przedtem = NSWorkspace.shared.frontmostApplication?.processIdentifier
         app.unhide()
         // AX i serwer okien to IPC — nie na głównym wątku.
         DispatchQueue.global(qos: .userInitiated).async {
@@ -510,7 +537,11 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
             DispatchQueue.main.async {
                 // Aktywacja aplikacji przeniosłaby na biurko jej OSTATNIEGO okna, więc
                 // tylko wtedy, gdy przełączenie na okno się nie udało.
-                if !przelaczone { AppModel.shared.przywolaj(app) }
+                if przelaczone {
+                    dopilnujPrzelaczenia(pid: pid, id: w.id, przedtem: przedtem)
+                } else {
+                    AppModel.shared.przywolaj(app)
+                }
                 // Po aktywacji jeszcze raz: część aplikacji przy aktywacji wysuwa na wierzch
                 // własne „ostatnie" okno i przykrywa nim wybrane.
                 if let el = w.element {
@@ -537,6 +568,7 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
         guard isTrusted else { AppModel.shared.przywolaj(app); return }
         let pid = app.processIdentifier
         let ekrany = ekranyCG            // NSScreen tylko z głównego wątku
+        let przedtem = NSWorkspace.shared.frontmostApplication?.processIdentifier
         app.unhide()
         DispatchQueue.global(qos: .userInitiated).async {
             let okna = WindowList.windows(pid: pid)
@@ -555,6 +587,7 @@ final class AXMenuMirror: NSObject, NSMenuDelegate {
             if doPrzywrocenia == nil, let cel = okna.first(where: { !$0.minimized }),
                PrywatneAPI.przelaczNaOkno(pid: pid, id: cel.id) {
                 dziennikPaska.notice("ikona → okno \(cel.id) na innym biurku (\(app.localizedName ?? "?", privacy: .public)), pełny ekran=\(cel.pelnyEkran)")
+                dopilnujPrzelaczenia(pid: pid, id: cel.id, przedtem: przedtem)
                 if let el = cel.element {
                     DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + 0.25) {
                         AXUIElementPerformAction(el, kAXRaiseAction as CFString)

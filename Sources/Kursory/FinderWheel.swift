@@ -234,7 +234,6 @@ final class FinderWheel: ObservableObject {
             // Nowe wciśnięcie zawsze zaczyna od czystego stanu.
             dropWheel()
             let spot = NSEvent.mouseLocation
-            log("wciśnięcie na \(Int(spot.x)),\(Int(spot.y))")
             switch layout.trigger {
             case .holdLeft:
                 beginHold(at: spot)
@@ -255,7 +254,7 @@ final class FinderWheel: ObservableObject {
                 trackPointer()
             } else if let press = pressPoint,
                       hypot(NSEvent.mouseLocation.x - press.x, NSEvent.mouseLocation.y - press.y) > Self.slack {
-                note("ruch przerwał przytrzymanie")
+                hint("ruch przerwał przytrzymanie")
                 cancelHold()
             }
 
@@ -284,7 +283,9 @@ final class FinderWheel: ObservableObject {
     }
 
     private func finishGesture() {
-        guard menu.isVisible else { return }
+        // Samo kółko ładowania (zwykły, trochę dłuższy klik) to jeszcze nie gest — zamyka je
+        // `cancelHold`. Liczniki ruchu są wtedy z poprzedniego koła, więc nie ma co zapisywać.
+        guard menu.isOpen else { return }
         let atRelease = Int(menu.distance(from: NSEvent.mouseLocation))
         let sector = menu.selection.map(String.init) ?? "brak"
         let chosen = menu.close()
@@ -293,8 +294,10 @@ final class FinderWheel: ObservableObject {
             + "(próg wyboru \(Int(RadialMenuController.deadZone)) pt, "
             + "anulowanie poniżej \(Int(RadialMenuController.releaseZone)) pt)")
         // Dopiero teraz, po zakończeniu gestu, wolno nam blokować się na rozmowie z Finderem.
+        // Osobnym obiegiem: to wywołanie siedzi jeszcze w obsłudze zdarzenia myszy, a system
+        // wyłącza podgląd, który trzyma zdarzenie zbyt długo.
         if let chosen, let pending {
-            run(chosen, in: context(for: pending))
+            DispatchQueue.main.async { [self] in run(chosen, in: context(for: pending)) }
         }
         note(chosen.map { "wykonano: \($0.title)" } ?? "anulowano")
         pending = nil
@@ -307,10 +310,26 @@ final class FinderWheel: ObservableObject {
         .urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("\(Kursory.nazwaKatalogu)/wheel.log")
 
+    /// Zapis idzie kolejką w tle: większość wpisów powstaje w obsłudze zdarzeń myszy,
+    /// a czekanie tam na dysk opóźnia mysz we wszystkich aplikacjach.
+    private static let logQueue = DispatchQueue(label: "pl.mateusz.varta.kolo-dziennik", qos: .utility)
+    private nonisolated static let logLimit = 512 * 1024
+
     private func log(_ text: String) {
         let stamp = Self.stamp.string(from: Date())
         guard let data = "\(stamp) \(text)\n".data(using: .utf8) else { return }
         let url = Self.logURL
+        Self.logQueue.async { Self.append(data, to: url) }
+    }
+
+    /// Dopisuje wiersz; dziennik większy niż `logLimit` odkłada najpierw do `wheel.1.log`
+    /// (poprzedni odłożony przepada), więc razem nie urosną ponad dwa limity.
+    private nonisolated static func append(_ data: Data, to url: URL) {
+        if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int, size > logLimit {
+            let old = url.deletingLastPathComponent().appendingPathComponent("wheel.1.log")
+            try? FileManager.default.removeItem(at: old)
+            try? FileManager.default.moveItem(at: url, to: old)
+        }
         if let handle = try? FileHandle(forWritingTo: url) {
             _ = try? handle.seekToEnd()
             try? handle.write(contentsOf: data)
@@ -332,6 +351,12 @@ final class FinderWheel: ObservableObject {
     private func note(_ text: String) {
         lastNote = text
         log(text)
+    }
+
+    /// Tylko podpowiedź w ustawieniach, bez dziennika. Dla tego, co zdarza się przy zwykłych
+    /// kliknięciach w innych aplikacjach: zapisywane tworzyło spis wszystkich kliknięć w systemie.
+    private func hint(_ text: String) {
+        if lastNote != text { lastNote = text }
     }
 
     private func beginHold(at point: CGPoint) {
@@ -405,10 +430,7 @@ final class FinderWheel: ObservableObject {
     }
 
     private func openWheel(at point: CGPoint) {
-        guard let kind = pending ?? targetUnderPointer(point) else {
-            log("koło NIE otwarte")
-            return
-        }
+        guard let kind = pending ?? targetUnderPointer(point) else { return }
         pending = kind
         onItem = pointsAtItem(point)
         let visible = items(hasItem: onItem)
@@ -514,12 +536,12 @@ final class FinderWheel: ObservableObject {
         // Pasek menu i Dock leżą poza obszarem roboczym ekranu — tam koła nie otwieramy.
         guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }),
               screen.visibleFrame.contains(point) else {
-            note("pasek menu albo Dock")
+            hint("pasek menu albo Dock")
             return nil
         }
         let windows = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]) ?? []
         let kind = target(at: flipped(point), in: windows)
-        if kind == nil { note("nie Finder") }
+        if kind == nil { hint("nie Finder") }
         return kind
     }
 

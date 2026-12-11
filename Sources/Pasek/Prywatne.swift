@@ -28,6 +28,7 @@ enum PrywatneAPI {
     private typealias PsnFn = @convention(c) (pid_t, UnsafeMutablePointer<ProcessSerialNumber>) -> OSStatus
     private typealias ConnFn = @convention(c) () -> UInt32
     private typealias CaptureFn = @convention(c) (UInt32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32) -> Unmanaged<CFArray>?
+    private typealias DisplaySpacesFn = @convention(c) (UInt32) -> Unmanaged<CFArray>?
     private typealias SpacesFn = @convention(c) (UInt32, Int32, CFArray) -> Unmanaged<CFArray>?
 
     private static let getWindow = symbol("_AXUIElementGetWindow", GetWindowFn.self)
@@ -38,6 +39,7 @@ enum PrywatneAPI {
     private static let mainConnection = symbol("SLSMainConnectionID", ConnFn.self)
     private static let capture = symbol("SLSHWCaptureWindowList", CaptureFn.self)
     private static let biurkaOkien = symbol("SLSCopySpacesForWindows", SpacesFn.self)
+    private static let biurkaEkranow = symbol("SLSCopyManagedDisplaySpaces", DisplaySpacesFn.self)
 
     // MARK: Okna schowane przez aplikację
 
@@ -60,6 +62,25 @@ enum PrywatneAPI {
         let lista = biurkaOkien(mainConnection(), 6, [NSNumber(value: id)] as CFArray)?
             .takeRetainedValue() as? [NSNumber]
         return !(lista ?? []).isEmpty
+    }
+
+    // MARK: Rodzaj bieżącego biurka
+
+    /// Czy bieżące biurko tego ekranu (ramka AppKitu) jest pełnoekranowe — także dzielone
+    /// (Split View). `nil` — nie wiadomo. Tylko z głównego wątku (`NSScreen`).
+    static func biurkoPelnoekranowe(ekran: NSRect) -> Bool? {
+        guard let mainConnection, let biurkaEkranow,
+              let numer = NSScreen.screens.first(where: { $0.frame == ekran })?
+                .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+              let uuid = CGDisplayCreateUUIDFromDisplayID(numer)?.takeRetainedValue(),
+              let ekrany = biurkaEkranow(mainConnection())?.takeRetainedValue() as? [[String: Any]]
+        else { return nil }
+        // Bez „Osobnych biurek na wyświetlaczach" wszystkie ekrany są wpisane pod nazwą „Main".
+        let nazwa = CFUUIDCreateString(nil, uuid) as String
+        let wpis = ekrany.first { $0["Display Identifier"] as? String == nazwa }
+            ?? ekrany.first { $0["Display Identifier"] as? String == "Main" }
+        guard let typ = (wpis?["Current Space"] as? [String: Any])?["type"] as? Int else { return nil }
+        return typ == 4      // 0 — zwykłe biurko, 4 — pełny ekran
     }
 
     // MARK: Numer okna z elementu Dostępności

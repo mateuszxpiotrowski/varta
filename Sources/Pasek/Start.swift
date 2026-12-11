@@ -258,6 +258,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func sprawdzPelnyEkran(zOpoznieniami: Bool = false, wymus: Bool = false,
                                    zrodlo: String = "start") {
+        // Blokada albo uśpiony monitor: na ekranie jest tylko okno logowania, więc każdy odczyt
+        // byłby fałszywy — „wyjście" z pełnego ekranu, w którym nadal jesteśmy, i pasek
+        // „wystawiony, ale nierysowany". Po powrocie sprawdza `przywrocPoPowrocie` i strażnik.
+        guard !EkranNiedostepny.teraz else { return }
         if zOpoznieniami {
             // Animacja przejścia trwa około sekundy; sprawdzamy w jej trakcie i po niej.
             // Dwa ostatnie sprawdzenia wymuszone: sprawdzają też, czy pasek naprawdę jest na
@@ -276,11 +280,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let odczyty = PelnyEkran.naEkranach(ekrany)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
+                var dopytaj = false
                 for (pasek, odczyt) in zip(paski, odczyty) {
                     // Pasek mógł zostać w międzyczasie zastąpiony (zmiana monitorów) —
                     // odłączonego nie wolno z powrotem wyciągać na ekran.
                     guard self.wszystkie.contains(where: { $0 === pasek }) else { continue }
+                    if pasek.wyjscieNiepewne(odczyt) { dopytaj = true; continue }
                     pasek.zastosuj(odczyt, wymus: wymus, zrodlo: zrodlo)
+                }
+                if dopytaj {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + Reguly.zwlokaWyjscia) { [weak self] in
+                        self?.sprawdzPelnyEkran(wymus: true, zrodlo: "\(zrodlo), ponownie")
+                    }
                 }
                 self.pilnujKrawedzi(self.wszystkie.contains { $0.pelnyEkran })
             }
@@ -401,7 +412,7 @@ final class PasekEkranu {
     private func dopilnujRysowania(po opoznienie: Double) {
         DispatchQueue.main.asyncAfter(deadline: .now() + opoznienie) { [weak self] in
             guard let self, !self.pelnyEkran, !self.chowaSie, self.panel.isVisible,
-                  !self.rysowanyNaEkranie else { return }
+                  !self.rysowanyNaEkranie, !EkranNiedostepny.teraz else { return }
             dziennikPaska.notice("\(self.nazwa, privacy: .public): po zmianie biurka pasek nierysowany (+\(opoznienie)s) — wystawiam ponownie")
             self.panel.orderOut(nil)
             self.ustaw()
@@ -429,11 +440,7 @@ final class PasekEkranu {
     /// zwykłe biurko pasek bywał „widoczny" dla AppKitu, a na ekranie go nie było —
     /// strażnik uznawał wtedy, że wszystko gra, i pasek nie wracał.
     private var rysowanyNaEkranie: Bool {
-        guard panel.isVisible,
-              let info = CGWindowListCopyWindowInfo(.optionIncludingWindow, CGWindowID(panel.windowNumber))
-                as? [[String: Any]],
-              let okno = info.first else { return false }
-        return (okno[kCGWindowIsOnscreen as String] as? Bool) ?? false
+        panel.isVisible && WindowList.naEkranie(CGWindowID(panel.windowNumber)) == true
     }
 
     func ustaw() {
@@ -445,6 +452,24 @@ final class PasekEkranu {
             panel.alphaValue = 1
             panel.orderFrontRegardless()
         }
+    }
+
+    /// Od kiedy odczyty mówią „nie pełny ekran", choć biurko jest pełnoekranowe.
+    private var watpliweOd: Date?
+
+    /// Przejście między dwiema aplikacjami na pełnym ekranie: w trakcie animacji okno ma
+    /// jeszcze inną ramkę, odczyt mówi „nie pełny ekran" i pasek wyskakiwał na ułamek sekundy.
+    /// Rozstrzyga rodzaj biurka. Zwykłe — wychodzimy od razu, bez żadnej zwłoki; pełnoekranowe
+    /// — dopiero gdy odczyt się powtórzy (np. Split View, gdzie pasek ma być widoczny).
+    func wyjscieNiepewne(_ odczyt: Bool?) -> Bool {
+        guard pelnyEkran, odczyt == false, PrywatneAPI.biurkoPelnoekranowe(ekran: ekran) == true else {
+            watpliweOd = nil
+            return false
+        }
+        let teraz = Date()
+        let od = watpliweOd ?? teraz
+        watpliweOd = od
+        return !Reguly.wyjsciePotwierdzone(po: teraz.timeIntervalSince(od))
     }
 
     /// Wynik sprawdzenia pełnego ekranu dla tego ekranu. `nil` — aplikacja nie

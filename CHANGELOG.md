@@ -2,6 +2,24 @@
 
 Versions have the form `MAJOR.N.YY.MM.DD`: the main version set by the author, the number of the change within that day, and the date. Every version is a git tag `v<version>`. See [Versioning](README.md#versioning).
 
+## 0.5.1.26.12.11 (2026-12-11)
+
+Fixes for problems found in Varta's logs.
+
+### Fixed
+
+- **Icons and preview circles crumble to dust again.** Since December 9 the animation was silently skipped when Reduce Motion was on in macOS, even with Varta's own switch turned on. Now only that switch decides; Reduce Motion sets its initial value.
+- Locked or sleeping screen: Varta kept taking the taskbar down and putting it back, and logged "taskbar shown but not drawn" errors, because the login window covers everything. Checks now pause until the screen is back.
+- Clicking an icon whose window is on another Space sometimes did nothing until the second click. Varta now checks that the window appeared and repeats the switch once.
+- The taskbar no longer flashes for a moment when moving between two full-screen apps.
+- Radial menu log (`wheel.log`): it recorded the position of every mouse click in every app, grew without limit, and was written to disk while the mouse event was being handled. Ordinary clicks are no longer logged, writing happens in the background, and the file is rotated at 512 KB.
+- Radial menu: the chosen action runs after the mouse event is handled, so a slow Finder no longer holds up the mouse release.
+- The permission hint in the radial menu settings named the old app (Kursory) instead of Varta.
+
+### Changed
+
+- Dust animations are logged at a level macOS keeps, so a missing animation can be diagnosed.
+
 ## 0.5.2.26.12.10 (2026-12-10)
 
 - License: [PolyForm Noncommercial 1.0.0](LICENSE.md). Varta may be used, changed and shared for any noncommercial purpose; commercial use needs a separate license from the author. See [License](README.md#license).

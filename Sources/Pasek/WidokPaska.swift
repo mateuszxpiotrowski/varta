@@ -738,7 +738,7 @@ struct TaskbarView: View {
             if let r = pamiec.ramki.removeValue(forKey: d.item.id), let naEkranie = pamiec.naEkranie(r) {
                 Rozsypanie.pokaz(obraz: model.icon(for: d.item), ramka: naEkranie)
             } else {
-                dziennikPaska.info("rozsypanie pominięte: ikona poza widocznym paskiem")
+                dziennikPaska.notice("rozsypanie pominięte: ikona poza widocznym paskiem")
             }
         }
     }

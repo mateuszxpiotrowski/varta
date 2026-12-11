@@ -51,6 +51,9 @@ final class Settings: ObservableObject {
     @Published var pominieteKalendarze: [String]? { didSet { write() } }
     /// Ikona znikająca z paska rozsypuje się w pył (Rozsypanie.swift).
     @Published var animacjaZnikania: Bool  { didSet { write() } }
+    /// Dopóki użytkownik sam nie wybierze: animacja jest, chyba że w systemie włączone jest
+    /// „Ogranicz ruch".
+    private static var domyslnieAnimacjaZnikania: Bool { !OgraniczonyRuch.wlaczony }
     /// Skrót przełącznika okien z miniaturami (Przelacznik.swift).
     @Published var przelacznikOkien: SkrotPrzelacznika {
         didSet {
@@ -98,7 +101,7 @@ final class Settings: ObservableObject {
         nieUsypiajKlapa = d.object(forKey: "nieUsypiajKlapa") as? Bool ?? true
         wydarzeniaWKalendarzu = d.object(forKey: "wydarzeniaWKalendarzu") as? Bool ?? true
         pominieteKalendarze = d.stringArray(forKey: "pominieteKalendarze")
-        animacjaZnikania = d.object(forKey: "animacjaZnikania") as? Bool ?? true
+        animacjaZnikania = d.object(forKey: "animacjaZnikania") as? Bool ?? Self.domyslnieAnimacjaZnikania
         // Wcześniej przełącznik tak/nie na ⌥Tab; wyłączony zostaje wyłączony.
         przelacznikOkien = SkrotPrzelacznika(rawValue: d.string(forKey: "przelacznikSkrot") ?? "")
             ?? ((d.object(forKey: "przelacznikOkien") as? Bool) == false ? .wylaczony : .command)
@@ -195,7 +198,7 @@ final class Settings: ObservableObject {
         nieUsypiajKlapa = true
         wydarzeniaWKalendarzu = true
         pominieteKalendarze = nil
-        animacjaZnikania = true
+        animacjaZnikania = Self.domyslnieAnimacjaZnikania
         przelacznikOkien = .command
         zamiastSpotlight = true
         klawiszSpotlight = true

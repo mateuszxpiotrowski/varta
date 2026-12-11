@@ -197,8 +197,9 @@ Nagrywanie ekranu, Automatyzacja Findera) z opisem, do czego służą, i przeł�
 ### Ogranicz ruch
 Z włączonym „Ogranicz ruch” (Ustawienia systemowe → Dostępność → Wyświetlacz) Varta nie animuje
 ruchu. Koła podglądu stoją na miejscach, bez wypływania z ikony, dryfu i rośnięcia pod kursorem.
-Karuzela ⌘Tab przeskakuje bez przewijania. Ikony znikają bez pyłu. Menu Start i pasek
-w pełnym ekranie pojawiają się przez przenikanie, a nie wysuwanie.
+Karuzela ⌘Tab przeskakuje bez przewijania. Menu Start i pasek w pełnym ekranie pojawiają się
+przez przenikanie, a nie wysuwanie. Rozsypaniem w pył rządzi osobny przełącznik (Ustawienia →
+Pasek → Na pasku): z „Ogranicz ruch” jest na początku wyłączony, ale włączony działa.
 
 ### Brakujące zgody
 Brakującą zgodę Varta podpowiada w miejscu, gdzie jej brak widać, a klik w podpowiedź prowadzi do
@@ -413,8 +414,9 @@ z opóźnieniem, a ruchy myszy z tego czasu przepadały — wybór nigdy nie doc
 Raz wybrany sektor trzyma się aż do powrotu bardzo blisko środka, żeby drgnięcie ręki przy puszczaniu
 przycisku go nie skasowało.
 
-Przebieg każdego użycia trafia do dziennika `~/Library/Application Support/Kursory/wheel.log`
-(wciśnięcie, rozpoznane miejsce, liczba ruchów, odległość w chwili puszczenia, wykonana akcja).
+Przebieg każdego użycia trafia do dziennika `~/Library/Application Support/Varta/wheel.log`
+(zwykłe kliknięcia nie; po 512 KB zaczyna się nowy plik, a stary zostaje jako `wheel.1.log`):
+rozpoznane miejsce, liczba ruchów, odległość w chwili puszczenia, wykonana akcja.
 To samo w skrócie widać w sekcji *Diagnostyka* w ustawieniach koła.
 
 Koło nie otwiera się nad oknami innych aplikacji, nad paskiem menu ani nad Dockiem. Finder pod spodem

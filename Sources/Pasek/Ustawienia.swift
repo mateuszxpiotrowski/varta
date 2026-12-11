@@ -40,7 +40,7 @@ struct PasekForm: View {
                 Toggle("„Nie usypiaj” (tabletka: Mac nie zasypia, także po zamknięciu klapy)", isOn: $settings.showNieUsypiaj)
                 Toggle("Pasek „Pokaż pulpit” przy prawej krawędzi", isOn: $settings.showDesktopButton)
                 Toggle("Animacja rozsypania w pył (ikony i koła podglądu)", isOn: $settings.animacjaZnikania)
-                    .help("Przy włączonym „Ogranicz ruch” (Ustawienia systemowe → Dostępność → Wyświetlacz) Varta i tak nie animuje: ikony znikają bez pyłu, koła podglądu i karuzela ⌘Tab stoją.")
+                    .help("Działa także przy włączonym „Ogranicz ruch” (Ustawienia systemowe → Dostępność → Wyświetlacz). Pozostałe animacje Varty — koła podglądu, karuzela ⌘Tab, wysuwanie paneli — są wtedy wyłączone.")
             }
             Section("Zasobnik — ikony przy zegarze") {
                 // Odznaczona ikona chowa się pod strzałką ˄ przed zasobnikiem.

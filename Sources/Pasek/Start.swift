@@ -276,8 +276,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let paski = wszystkie
         let h = barScreenFrame.height
         let ekrany = paski.map { Reguly.ramkaCG($0.ekran, wysokoscGlownego: h) }
+        let zwykle = paski.map { PrywatneAPI.biurkoPelnoekranowe(ekran: $0.ekran) == false }
         Self.fsQueue.async { [weak self] in
-            let odczyty = PelnyEkran.naEkranach(ekrany)
+            let odczyty = PelnyEkran.naEkranach(ekrany, zwykleBiurko: zwykle)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 var dopytaj = false

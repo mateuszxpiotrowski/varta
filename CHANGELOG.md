@@ -2,6 +2,19 @@
 
 Versions have the form `MAJOR.N.YY.MM.DD`: the main version set by the author, the number of the change within that day, and the date. Every version is a git tag `v<version>`. See [Versioning](README.md#versioning).
 
+## 0.5.1.26.12.18 (2026-12-18)
+
+Found by deliberately breaking Varta with a test app that enters and leaves full screen, hangs and quits.
+
+### Fixed
+
+- The taskbar stayed hidden after leaving full screen when a hung app had a screen-sized window on the desktop. Varta waited for that app to say whether it was in full screen and kept the old state until it responded or quit. Varta now asks the window server first: on a regular Space the taskbar comes back at once (0.02 s in the test).
+
+### Known issues
+
+- When a full-screen app quits abruptly, the taskbar returns 0.4–0.5 s after the desktop appears.
+- After leaving full screen the taskbar is occasionally shown but not drawn, as seen in the logs. Not reproduced yet.
+
 ## 0.5.1.26.12.11 (2026-12-11)
 
 Fixes for problems found in Varta's logs.

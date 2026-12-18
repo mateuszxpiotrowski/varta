@@ -261,7 +261,12 @@ enum PelnyEkran {
     ///
     /// Wynik dla każdego ekranu osobno (ramki we współrzędnych CGWindowList, w kolejności
     /// pasków). Lista okien czytana raz; AX tylko dla kandydatów.
-    static func naEkranach(_ ekrany: [CGRect]) -> [Bool?] {
+    ///
+    /// `zwykleBiurko` — ekrany, o których serwer okien wie, że pokazują zwykłe biurko. Tam
+    /// pełnego ekranu nie ma na pewno, więc nie pytamy aplikacji. Wcześniej wystarczyło, że
+    /// na biurku leżało okno wielkości ekranu zawieszonej aplikacji: po wyjściu z pełnego
+    /// ekranu innej odpowiedź brzmiała „nie wiadomo" i pasek nie wracał, dopóki tamta wisiała.
+    static func naEkranach(_ ekrany: [CGRect], zwykleBiurko: [Bool]) -> [Bool?] {
         guard let lista = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
                                                      kCGNullWindowID) as? [[String: Any]]
         else { return ekrany.map { _ in false } }
@@ -274,8 +279,8 @@ enum PelnyEkran {
             else { return nil }
             return (pid, f)
         }
-        return ekrany.map { ekran in
-            guard ekran.width > 0 else { return false }
+        return zip(ekrany, zwykleBiurko).map { ekran, zwykle in
+            guard ekran.width > 0, !zwykle else { return false }
             var nieWiadomo = false
             for o in okna where Reguly.kandydatNaPelnyEkran(okno: o.ramka, ekran: ekran) {
                 switch oknoPelnoekranowe(pid: o.pid, ramka: o.ramka) {

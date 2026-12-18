@@ -2,6 +2,21 @@
 
 Versions have the form `MAJOR.N.YY.MM.DD`: the main version set by the author, the number of the change within that day, and the date. Every version is a git tag `v<version>`. See [Versioning](README.md#versioning).
 
+## 0.5.2.26.12.18 (2026-12-18)
+
+The taskbar that did not come back after leaving full screen. Today's logs caught it twice, which led to the cause.
+
+### Fixed
+
+- **The taskbar could stay invisible after leaving a full-screen app.** macOS sometimes leaves the taskbar's window assigned only to the Space of the full-screen app. Varta's recovery (taking the window down and putting it back) has no effect in that state, and its retries were spaced further and further apart, up to a minute. Varta now checks the assignment every time it shows the taskbar and adds the window to the current Space (back in about 0.01 s in the test). If the taskbar is still not drawn after 1.4 s, it gets a new window.
+- **The whole taskbar froze for about half a second whenever an app was opened or closed.** The app index read Spotlight results on the main thread. It now does so in the background. This was also the real cause of the 0.4–0.5 s gap after a full-screen app quits abruptly, listed below as a known issue: the taskbar now returns in 0.02–0.09 s.
+- Leaving full screen is detected from the window server within 80 ms, without waiting for the macOS notification, which can be late or missing.
+- A full-screen reading that arrives after the desktop is already back no longer hides the taskbar again.
+
+### Known issues
+
+- What makes macOS assign the taskbar to the wrong Space is not known. The faulty state was recreated artificially in a test program running the same taskbar code; the old version failed exactly as in the logs and the new one recovered.
+
 ## 0.5.1.26.12.18 (2026-12-18)
 
 Found by deliberately breaking Varta with a test app that enters and leaves full screen, hangs and quits.

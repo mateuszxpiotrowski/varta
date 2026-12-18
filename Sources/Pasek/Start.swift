@@ -282,7 +282,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 var dopytaj = false
-                for (pasek, odczyt) in zip(paski, odczyty) {
+                for (pasek, wynik) in zip(paski, odczyty) {
+                    // Odczyt mógł powstać jeszcze w pełnym ekranie, a my jesteśmy już na
+                    // zwykłym biurku — spóźniony nie może schować paska z powrotem.
+                    let odczyt = wynik != false && PrywatneAPI.biurkoPelnoekranowe(ekran: pasek.ekran) == false
+                        ? false : wynik
                     // Pasek mógł zostać w międzyczasie zastąpiony (zmiana monitorów) —
                     // odłączonego nie wolno z powrotem wyciągać na ekran.
                     guard self.wszystkie.contains(where: { $0 === pasek }) else { continue }
@@ -322,7 +326,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             let mysz = NSEvent.mouseLocation
             let menuOtwarte = StartMenu.shared.widoczny || WindowPeek.shared.widoczny
             self.wszystkie.forEach { $0.krokKrawedzi(mysz: mysz, menuOtwarte: menuOtwarte) }
+            self.wykryjWyjscie()
         }
+    }
+
+    /// Powiadomienie o zmianie biurka po nagłym zamknięciu aplikacji na pełnym ekranie
+    /// przychodzi 0,4–0,5 s po fakcie, a czasem wcale. Serwer okien wie od razu.
+    private func wykryjWyjscie() {
+        let wyszly = wszystkie.filter {
+            $0.pelnyEkran && PrywatneAPI.biurkoPelnoekranowe(ekran: $0.ekran) == false
+        }
+        guard !wyszly.isEmpty, !EkranNiedostepny.teraz else { return }
+        wyszly.forEach { $0.zastosuj(false, wymus: false, zrodlo: "rodzaj biurka") }
+        pilnujKrawedzi(wszystkie.contains { $0.pelnyEkran })
     }
 
     private func installHotKey() {
@@ -370,7 +386,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 /// tak samo — wcześniej chował się tylko główny, a pasek na drugim monitorze zasłaniał
 /// dół aplikacji otwartej tam na pełnym ekranie.
 final class PasekEkranu {
-    let panel: NSPanel
+    private(set) var panel: NSPanel
     /// Ramka ekranu we współrzędnych AppKitu.
     var ekran: NSRect
     /// Do dziennika: „główny", „ekran 2"…
@@ -407,29 +423,71 @@ final class PasekEkranu {
         }
         // Po przejściu sprawdzamy od razu, czy pasek, który ma być widoczny, naprawdę jest
         // rysowany — bez sekundy zwłoki, jaką daje sobie strażnik.
-        for po in [0.6, 1.4] { dopilnujRysowania(po: po) }
+        dopilnujRysowania()
     }
 
-    private func dopilnujRysowania(po opoznienie: Double) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + opoznienie) { [weak self] in
-            guard let self, !self.pelnyEkran, !self.chowaSie, self.panel.isVisible,
-                  !self.rysowanyNaEkranie, !EkranNiedostepny.teraz else { return }
-            dziennikPaska.notice("\(self.nazwa, privacy: .public): po zmianie biurka pasek nierysowany (+\(opoznienie)s) — wystawiam ponownie")
-            self.panel.orderOut(nil)
-            self.ustaw()
+    /// Pierwsze dwa sprawdzenia naprawiają przypisanie do biurka, trzecie — daje nowe okno.
+    /// Nowa seria unieważnia poprzednią: o jednym wyjściu dowiadujemy się z kilku źródeł,
+    /// a okno wolno wymienić tylko raz.
+    private func dopilnujRysowania() {
+        seriaSprawdzen += 1
+        for (po, proba) in [(0.25, 0), (0.6, 0), (1.4, 1)] {
+            dopilnujRysowania(po: po, proba: proba, seria: seriaSprawdzen)
         }
+    }
+    private var seriaSprawdzen = 0
+
+    private func dopilnujRysowania(po opoznienie: Double, proba: Int, seria: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + opoznienie) { [weak self] in
+            guard let self, seria == self.seriaSprawdzen, !self.pelnyEkran, !self.chowaSie, self.panel.isVisible,
+                  !self.rysowanyNaEkranie, !EkranNiedostepny.teraz else { return }
+            self.napraw(proba: proba, zrodlo: "po zmianie biurka +\(opoznienie)s")
+        }
+    }
+
+    /// Przywraca pasek, który jest wystawiony, ale nierysowany — patrz `Reguly.naprawaPaska`.
+    private func napraw(proba: Int, zrodlo: String) {
+        let id = CGWindowID(panel.windowNumber)
+        let naBiurku = PrywatneAPI.naBiezacymBiurku(id, ekran: ekran)
+        let krok = Reguly.naprawaPaska(rysowany: rysowanyNaEkranie, naBiezacymBiurku: naBiurku, proba: proba)
+        guard krok != .nic else { return }
+        dziennikPaska.notice("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): pasek nierysowany, na bieżącym biurku=\(naBiurku.map { "\($0)" } ?? "?", privacy: .public) — \("\(krok)", privacy: .public)")
+        switch krok {
+        case .nic: break
+        case .dodajDoBiurka: break             // zrobi to `ustaw`
+        case .wystawOdNowa: panel.orderOut(nil)
+        case .noweOkno: wymienOkno()
+        }
+        ustaw()
+    }
+
+    /// Nowe okno z tą samą zawartością: widok przechodzi bez utraty stanu, a serwer okien
+    /// przypisuje okno do biurek od zera.
+    private func wymienOkno() {
+        let stary = panel
+        let zawartosc = stary.contentView
+        stary.contentView = nil
+        stary.orderOut(nil)
+        panel = Self.noweOkno(EmptyView())
+        panel.contentView = zawartosc
+        stary.close()
     }
 
     init(ekran: NSRect, nazwa: String) {
         self.ekran = ekran
         self.nazwa = nazwa
+        panel = Self.noweOkno(TaskbarView())
+    }
+
+    private static func noweOkno<V: View>(_ widok: V) -> NSPanel {
         let p = makePanel(NSPanel.self, contentRect: .zero, level: .statusBar,
                           behavior: [.canJoinAllSpaces, .stationary, .ignoresCycle],
-                          root: TaskbarView())
+                          root: widok)
         p.hasShadow = false
         p.isMovable = false
         p.becomesKeyOnlyIfNeeded = true
-        panel = p
+        p.isReleasedWhenClosed = false
+        return p
     }
 
     private var ramka: NSRect {
@@ -452,7 +510,17 @@ final class PasekEkranu {
             // poza nim musi być zawsze w pełni widoczny.
             panel.alphaValue = 1
             panel.orderFrontRegardless()
+            przypnijDoBiurka()
         }
+    }
+
+    /// Wystawienie paska nie gwarantuje, że trafi on na bieżące biurko: po pełnym ekranie
+    /// serwer okien potrafi zostawić go tylko na biurku tamtej aplikacji.
+    private func przypnijDoBiurka() {
+        let id = CGWindowID(panel.windowNumber)
+        guard PrywatneAPI.naBiezacymBiurku(id, ekran: ekran) == false else { return }
+        dziennikPaska.notice("\(self.nazwa, privacy: .public): pasek został na innym biurku — dopisuję go do bieżącego")
+        PrywatneAPI.dodajDoBiezacegoBiurka(id, ekran: ekran)
     }
 
     /// Od kiedy odczyty mówią „nie pełny ekran", choć biurko jest pełnoekranowe.
@@ -501,6 +569,7 @@ final class PasekEkranu {
                 // (gdy powiadomienie o zmianie biurka nie przyszło). Samo `orderFront` nic
                 // by nie dało.
                 if wystawiony && !rysowany { panel.orderOut(nil) }
+                dopilnujRysowania()
             } else if naMiejscu {
                 niewidocznyOd = nil
                 nieudanePonowienia = 0
@@ -522,12 +591,14 @@ final class PasekEkranu {
                 } else {
                     dziennikPaska.debug("[\(zrodlo, privacy: .public)] \(self.nazwa, privacy: .public): pasek dalej nierysowany — próba \(self.nieudanePonowienia + 1)")
                 }
+                let proba = nieudanePonowienia
                 ostatniePonowienie = teraz
                 nieudanePonowienia += 1
-                // Okno „widoczne" na innym biurku: samo orderFront nic nie zmienia, bo dla
-                // AppKitu już jest wystawione. Zdjęcie i ponowne wystawienie przypina je
-                // do bieżącego biurka.
-                panel.orderOut(nil)
+                niewidocznyOd = nil
+                chowaSie = false
+                kursorPozaOd = nil
+                napraw(proba: proba, zrodlo: zrodlo)
+                return
             } else {
                 // Zdjęty z ekranu (blokada, uśpienie) albo w złym miejscu — wraca od razu;
                 // tu nie ma żadnej przeprowadzki między biurkami, na którą trzeba czekać.
@@ -578,6 +649,7 @@ final class PasekEkranu {
         panel.setFrame(bezRuchu ? cel : cel.offsetBy(dx: 0, dy: -cel.height), display: false)
         if bezRuchu { panel.alphaValue = 0 }
         panel.orderFrontRegardless()
+        przypnijDoBiurka()
         NSAnimationContext.runAnimationGroup { ctx in
             ctx.duration = bezRuchu ? 0.12 : 0.16
             ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)

@@ -153,6 +153,16 @@ func pasekTests() {
         Check.equal("po nieudanym — 4 s", Reguly.przerwaPrzedProba(nieudane: 1), 4)
         Check.equal("potem coraz rzadziej", Reguly.przerwaPrzedProba(nieudane: 3), 16)
         Check.equal("najwyżej co minutę", Reguly.przerwaPrzedProba(nieudane: 40), 60)
+        Check.equal("rysowany pasek zostawiamy w spokoju",
+                    Reguly.naprawaPaska(rysowany: true, naBiezacymBiurku: false, proba: 1), .nic)
+        Check.equal("pasek przypisany do innego biurka — dopisać do bieżącego",
+                    Reguly.naprawaPaska(rysowany: false, naBiezacymBiurku: false, proba: 0), .dodajDoBiurka)
+        Check.equal("na dobrym biurku albo nie wiadomo — wystawić od nowa",
+                    Reguly.naprawaPaska(rysowany: false, naBiezacymBiurku: nil, proba: 0), .wystawOdNowa)
+        Check.equal("pierwsza próba nie pomogła — nowe okno",
+                    Reguly.naprawaPaska(rysowany: false, naBiezacymBiurku: true, proba: 1), .noweOkno)
+        Check.equal("nowe okno tylko raz",
+                    Reguly.naprawaPaska(rysowany: false, naBiezacymBiurku: false, proba: 2), .dodajDoBiurka)
     }
 
     Check.suite("Przełączenie na okno: kiedy powtórzyć") {

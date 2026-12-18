@@ -114,6 +114,18 @@ enum Reguly {
         naEkranie == false && !schowana && (teraz == nil || teraz == cel || teraz == przedtem)
     }
 
+    enum NaprawaPaska: Equatable { case nic, dodajDoBiurka, wystawOdNowa, noweOkno }
+
+    /// Co zrobić z paskiem, który jest wystawiony, a może nie być rysowany. Przypisany do
+    /// innego biurka — dopisać do bieżącego; samo zdjęcie i wystawienie tego nie zmienia.
+    /// Gdy pierwsza próba nie pomogła — nowe okno, które system przypisuje od zera. Tylko
+    /// raz: jeśli i ono nie jest rysowane, to przyczyna leży gdzie indziej.
+    static func naprawaPaska(rysowany: Bool, naBiezacymBiurku: Bool?, proba: Int) -> NaprawaPaska {
+        if rysowany { return .nic }
+        if proba == 1 { return .noweOkno }
+        return naBiezacymBiurku == false ? .dodajDoBiurka : .wystawOdNowa
+    }
+
     /// Ile odczekać przed kolejnym ponownym wystawieniem paska, który mimo wystawienia nie
     /// jest rysowany. Pierwsza próba od razu; gdy nie pomaga — 4, 8, 16, 32 s, najwyżej
     /// minuta. Nie pomaga na przykład na biurku z aplikacją na pełnym ekranie, którego

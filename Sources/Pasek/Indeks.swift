@@ -23,6 +23,17 @@ final class AppIndexer: NSObject {
     var onUpdate: (([AppEntry]) -> Void)?
 
     private let query = NSMetadataQuery()
+    /// Wyniki Spotlighta czytamy poza głównym wątkiem: każdy atrybut to pytanie do systemu,
+    /// a data ostatniego użycia zmienia się przy każdym uruchomieniu i zamknięciu aplikacji.
+    /// Na głównym wątku cały pasek stawał wtedy na około pół sekundy — także wtedy, gdy
+    /// właśnie miał wrócić po zamknięciu aplikacji na pełnym ekranie.
+    private let kolejkaZapytania: OperationQueue = {
+        let k = OperationQueue()
+        k.name = "pl.mateusz.varta.indeks"
+        k.maxConcurrentOperationCount = 1
+        k.qualityOfService = .utility
+        return k
+    }()
     private var spotlight: [String: SpotInfo] = [:]
     private var pending: DispatchWorkItem?
     private var delivered = false       // czy świeży indeks już wyprzedził cache
@@ -43,12 +54,13 @@ final class AppIndexer: NSObject {
     func start() {
         query.predicate = NSPredicate(format: "kMDItemContentType == 'com.apple.application-bundle'")
         query.searchScopes = [NSMetadataQueryLocalComputerScope]
+        query.operationQueue = kolejkaZapytania
         let nc = NotificationCenter.default
         nc.addObserver(self, selector: #selector(queryChanged),
                        name: .NSMetadataQueryDidFinishGathering, object: query)
         nc.addObserver(self, selector: #selector(queryChanged),
                        name: .NSMetadataQueryDidUpdate, object: query)
-        query.start()
+        kolejkaZapytania.addOperation { [query] in query.start() }
         loadCache()                        // lista z poprzedniego uruchomienia, natychmiast
         scheduleRebuild(delay: 0)          // od razu: sam skan folderów
     }
@@ -96,6 +108,7 @@ final class AppIndexer: NSObject {
         }
     }
 
+    /// Wołane w `kolejkaZapytania`; stan indeksu zmienia dopiero główny wątek.
     @objc private func queryChanged() {
         query.disableUpdates()
         var map: [String: SpotInfo] = [:]
@@ -108,8 +121,10 @@ final class AppIndexer: NSObject {
                 displayName: item.value(forAttribute: kMDItemDisplayName as String) as? String)
         }
         query.enableUpdates()
-        spotlight = map
-        scheduleRebuild(delay: 0.4)
+        DispatchQueue.main.async { [weak self] in
+            self?.spotlight = map
+            self?.scheduleRebuild(delay: 0.4)
+        }
     }
 
     private func scheduleRebuild(delay: Double) {

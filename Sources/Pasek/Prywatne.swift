@@ -29,6 +29,7 @@ enum PrywatneAPI {
     private typealias ConnFn = @convention(c) () -> UInt32
     private typealias CaptureFn = @convention(c) (UInt32, UnsafeMutablePointer<CGWindowID>, UInt32, UInt32) -> Unmanaged<CFArray>?
     private typealias DisplaySpacesFn = @convention(c) (UInt32) -> Unmanaged<CFArray>?
+    private typealias AddToSpacesFn = @convention(c) (UInt32, CFArray, CFArray) -> Void
     private typealias SpacesFn = @convention(c) (UInt32, Int32, CFArray) -> Unmanaged<CFArray>?
 
     private static let getWindow = symbol("_AXUIElementGetWindow", GetWindowFn.self)
@@ -40,6 +41,7 @@ enum PrywatneAPI {
     private static let capture = symbol("SLSHWCaptureWindowList", CaptureFn.self)
     private static let biurkaOkien = symbol("SLSCopySpacesForWindows", SpacesFn.self)
     private static let biurkaEkranow = symbol("SLSCopyManagedDisplaySpaces", DisplaySpacesFn.self)
+    private static let dodajDoBiurek = symbol("SLSAddWindowsToSpaces", AddToSpacesFn.self)
 
     // MARK: Okna schowane przez aplikację
 
@@ -69,6 +71,10 @@ enum PrywatneAPI {
     /// Czy bieżące biurko tego ekranu (ramka AppKitu) jest pełnoekranowe — także dzielone
     /// (Split View). `nil` — nie wiadomo. Tylko z głównego wątku (`NSScreen`).
     static func biurkoPelnoekranowe(ekran: NSRect) -> Bool? {
+        biezaceBiurko(ekran: ekran).map { $0.typ == 4 }      // 0 — zwykłe biurko, 4 — pełny ekran
+    }
+
+    private static func biezaceBiurko(ekran: NSRect) -> (numer: NSNumber, typ: Int)? {
         guard let mainConnection, let biurkaEkranow,
               let numer = NSScreen.screens.first(where: { $0.frame == ekran })?
                 .deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
@@ -79,8 +85,28 @@ enum PrywatneAPI {
         let nazwa = CFUUIDCreateString(nil, uuid) as String
         let wpis = ekrany.first { $0["Display Identifier"] as? String == nazwa }
             ?? ekrany.first { $0["Display Identifier"] as? String == "Main" }
-        guard let typ = (wpis?["Current Space"] as? [String: Any])?["type"] as? Int else { return nil }
-        return typ == 4      // 0 — zwykłe biurko, 4 — pełny ekran
+        guard let biurko = wpis?["Current Space"] as? [String: Any], let typ = biurko["type"] as? Int,
+              let numer = biurko["id64"] as? NSNumber else { return nil }
+        return (numer, typ)
+    }
+
+    /// Czy okno Varty jest przypisane do bieżącego biurka tego ekranu. `nil` — nie wiadomo,
+    /// także dla okna wystawionego przed chwilą, którego system jeszcze nigdzie nie przypisał.
+    static func naBiezacymBiurku(_ id: CGWindowID, ekran: NSRect) -> Bool? {
+        guard let mainConnection, let biurkaOkien, let biurko = biezaceBiurko(ekran: ekran) else { return nil }
+        let lista = biurkaOkien(mainConnection(), 7, [NSNumber(value: id)] as CFArray)?
+            .takeRetainedValue() as? [NSNumber]
+        guard let lista, !lista.isEmpty else { return nil }
+        return lista.contains(biurko.numer)
+    }
+
+    /// Dopisuje własne okno do bieżącego biurka. Okno z `.canJoinAllSpaces` powinno być na
+    /// wszystkich, ale serwer okien potrafi zostawić je tylko na biurku aplikacji na pełnym
+    /// ekranie — i wtedy ani `orderOut` + `orderFront`, ani ponowne ustawienie
+    /// `collectionBehavior` nie przenoszą go z powrotem (sprawdzone na macOS 27).
+    static func dodajDoBiezacegoBiurka(_ id: CGWindowID, ekran: NSRect) {
+        guard let mainConnection, let dodajDoBiurek, let biurko = biezaceBiurko(ekran: ekran) else { return }
+        dodajDoBiurek(mainConnection(), [NSNumber(value: id)] as CFArray, [biurko.numer] as CFArray)
     }
 
     // MARK: Numer okna z elementu Dostępności
